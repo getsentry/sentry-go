@@ -420,6 +420,10 @@ func TestCaptureError(t *testing.T) {
 					Type:       "*errors.errorString",
 					Value:      "custom error",
 					Stacktrace: &Stacktrace{},
+					Mechanism: &Mechanism{
+						Type:    MechanismTypeGeneric,
+						Handled: new(true),
+					},
 				},
 			},
 		},
@@ -448,6 +452,7 @@ func TestCaptureError(t *testing.T) {
 					Stacktrace: &Stacktrace{},
 					Mechanism: &Mechanism{
 						Type:             MechanismTypeGeneric,
+						Handled:          new(true),
 						ExceptionID:      0,
 						ParentID:         nil,
 						Source:           "",
@@ -464,6 +469,10 @@ func TestCaptureError(t *testing.T) {
 					Type:       "*sentry.customErrWithCause",
 					Value:      "err",
 					Stacktrace: &Stacktrace{},
+					Mechanism: &Mechanism{
+						Type:    MechanismTypeGeneric,
+						Handled: new(true),
+					},
 				},
 			},
 		},
@@ -489,6 +498,7 @@ func TestCaptureError(t *testing.T) {
 					Stacktrace: &Stacktrace{},
 					Mechanism: &Mechanism{
 						Type:             MechanismTypeGeneric,
+						Handled:          new(true),
 						ExceptionID:      0,
 						ParentID:         nil,
 						Source:           "",
@@ -519,6 +529,7 @@ func TestCaptureError(t *testing.T) {
 					Stacktrace: &Stacktrace{},
 					Mechanism: &Mechanism{
 						Type:             MechanismTypeGeneric,
+						Handled:          new(true),
 						ExceptionID:      0,
 						ParentID:         nil,
 						Source:           "",
@@ -1440,6 +1451,10 @@ func TestRecover(t *testing.T) {
 						Type:       "*errors.errorString",
 						Value:      "panic error",
 						Stacktrace: &Stacktrace{},
+						Mechanism: &Mechanism{
+							Type:    MechanismTypeGeneric,
+							Handled: new(true),
+						},
 					},
 				},
 			},
