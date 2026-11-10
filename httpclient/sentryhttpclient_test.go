@@ -83,14 +83,14 @@ func TestIntegration(t *testing.T) {
 		WantStatus         int
 		WantResponseLength int
 		WantError          bool
-		WantSpan           *sentry.Span
+		WantSpan           *sentry.TransactionSpan
 	}{
 		{
 			RequestMethod:      "GET",
 			RequestURL:         "https://example.com/foo",
 			WantStatus:         200,
 			WantResponseLength: 0,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.request.method":       string("GET"),
 					"http.response.status_code": int(200),
@@ -101,7 +101,6 @@ func TestIntegration(t *testing.T) {
 				Description: "GET https://example.com/foo",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -111,7 +110,7 @@ func TestIntegration(t *testing.T) {
 			TracerOptions:      []sentryhttpclient.SentryRoundTripTracerOption{nil, nil, nil},
 			WantStatus:         200,
 			WantResponseLength: 0,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.query":                string("?baz=123"),
 					"http.request.method":       string("GET"),
@@ -123,7 +122,6 @@ func TestIntegration(t *testing.T) {
 				Description: "GET https://example.com:443/foo/bar",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -133,7 +131,7 @@ func TestIntegration(t *testing.T) {
 			TracerOptions:      []sentryhttpclient.SentryRoundTripTracerOption{},
 			WantStatus:         400,
 			WantResponseLength: 0,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.query":                string("?bar=123&abc=def"),
 					"http.request.method":       string("HEAD"),
@@ -145,7 +143,6 @@ func TestIntegration(t *testing.T) {
 				Description: "HEAD https://example.com:8443/foo",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusInvalidArgument,
 			},
 		},
@@ -154,7 +151,7 @@ func TestIntegration(t *testing.T) {
 			RequestURL:         "https://john:verysecurepassword@example.com:4321/secret",
 			WantStatus:         200,
 			WantResponseLength: 1024,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.request.method":               string("POST"),
 					"http.request.header.authorization": string("[Filtered]"),
@@ -166,7 +163,6 @@ func TestIntegration(t *testing.T) {
 				Description: "POST https://example.com:4321/secret",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -174,7 +170,7 @@ func TestIntegration(t *testing.T) {
 			RequestMethod: "POST",
 			RequestURL:    "https://example.com",
 			WantError:     true,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.request.method": string("POST"),
 					"server.address":      string("example.com"),
@@ -183,7 +179,6 @@ func TestIntegration(t *testing.T) {
 				Description: "POST https://example.com",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusInternalError,
 			},
 		},
@@ -191,7 +186,7 @@ func TestIntegration(t *testing.T) {
 			RequestMethod: "OPTIONS",
 			RequestURL:    "https://example.com",
 			WantError:     false,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.request.method":       string("OPTIONS"),
 					"http.response.status_code": int(0),
@@ -202,7 +197,6 @@ func TestIntegration(t *testing.T) {
 				Description: "OPTIONS https://example.com",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -212,7 +206,7 @@ func TestIntegration(t *testing.T) {
 			TracerOptions:      []sentryhttpclient.SentryRoundTripTracerOption{sentryhttpclient.WithTracePropagationTargets([]string{"example.com"}), sentryhttpclient.WithTracePropagationTargets([]string{"example.org"})},
 			WantStatus:         200,
 			WantResponseLength: 0,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.query":                string("?baz=123"),
 					"http.request.method":       string("GET"),
@@ -224,7 +218,6 @@ func TestIntegration(t *testing.T) {
 				Description: "GET https://example.com/foo/bar",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -234,7 +227,7 @@ func TestIntegration(t *testing.T) {
 			TracerOptions:      []sentryhttpclient.SentryRoundTripTracerOption{sentryhttpclient.WithTracePropagationTargets([]string{"example.com"})},
 			WantStatus:         200,
 			WantResponseLength: 0,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.query":                "?baz=123",
 					"http.request.method":       "GET",
@@ -246,18 +239,17 @@ func TestIntegration(t *testing.T) {
 				Description: "GET https://example.net/foo/bar",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusOK,
 			},
 		},
 	}
 
-	spansCh := make(chan []*sentry.Span, len(tests))
+	spansCh := make(chan []*sentry.TransactionSpan, len(tests))
 
 	sentryClient, err := sentry.NewClient(sentry.ClientOptions{
 		EnableTracing:    true,
 		TracesSampleRate: 1.0,
-		BeforeSendTransaction: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+		BeforeSendTransaction: func(event *sentry.Transaction, _ *sentry.EventHint) *sentry.Transaction {
 			spansCh <- event.Spans
 			return event
 		},
@@ -302,17 +294,15 @@ func TestIntegration(t *testing.T) {
 	}
 	close(spansCh)
 
-	var got [][]*sentry.Span
+	var got [][]*sentry.TransactionSpan
 	for e := range spansCh {
 		got = append(got, e)
 	}
 
 	optstrans := cmp.Options{
 		cmpopts.IgnoreFields(
-			sentry.Span{},
+			sentry.TransactionSpan{},
 			"TraceID", "SpanID", "ParentSpanID", "StartTime", "EndTime",
-			"mu", "parent", "sampleRate", "ctx", "dynamicSamplingContext", "recorder", "finishOnce", "contexts",
-			"explicitSampled",
 		),
 		testutils.EquateKeyValueStrings(),
 	}
@@ -429,12 +419,12 @@ func TestDataCollectionCollectsHeadersAndBodies(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			spansCh := make(chan []*sentry.Span, 1)
+			spansCh := make(chan []*sentry.TransactionSpan, 1)
 			sentryClient, err := sentry.NewClient(sentry.ClientOptions{
 				EnableTracing:    true,
 				TracesSampleRate: 1.0,
 				DataCollection:   tt.dataCollection,
-				BeforeSendTransaction: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+				BeforeSendTransaction: func(event *sentry.Transaction, _ *sentry.EventHint) *sentry.Transaction {
 					spansCh <- event.Spans
 					return event
 				},
@@ -488,7 +478,7 @@ func TestDataCollectionCollectsHeadersAndBodies(t *testing.T) {
 			}
 			close(spansCh)
 
-			var got *sentry.Span
+			var got *sentry.TransactionSpan
 			for spans := range spansCh {
 				for _, candidate := range spans {
 					if candidate.Op == "http.client" {
@@ -528,12 +518,12 @@ func (h *headerRoundTripper) RoundTrip(request *http.Request) (*http.Response, e
 }
 
 func TestSetCookieResponseHeadersPreserveAttributes(t *testing.T) {
-	spansCh := make(chan []*sentry.Span, 1)
+	spansCh := make(chan []*sentry.TransactionSpan, 1)
 	sentryClient, err := sentry.NewClient(sentry.ClientOptions{
 		EnableTracing:    true,
 		TracesSampleRate: 1.0,
 		DataCollection:   &sentry.DataCollection{},
-		BeforeSendTransaction: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+		BeforeSendTransaction: func(event *sentry.Transaction, _ *sentry.EventHint) *sentry.Transaction {
 			spansCh <- event.Spans
 			return event
 		},
@@ -568,7 +558,7 @@ func TestSetCookieResponseHeadersPreserveAttributes(t *testing.T) {
 	}
 	close(spansCh)
 
-	var got *sentry.Span
+	var got *sentry.TransactionSpan
 	for spans := range spansCh {
 		for _, candidate := range spans {
 			if candidate.Op == "http.client" {
@@ -587,14 +577,14 @@ func TestSetCookieResponseHeadersPreserveAttributes(t *testing.T) {
 }
 
 func TestIntegration_GlobalClientOptions(t *testing.T) {
-	spansCh := make(chan []*sentry.Span, 1)
+	spansCh := make(chan []*sentry.TransactionSpan, 1)
 
 	err := sentry.Init(sentry.ClientOptions{
 		EnableTracing:           true,
 		TracePropagationTargets: []string{"example.com"},
 		PropagateTraceparent:    true,
 		TracesSampleRate:        1.0,
-		BeforeSendTransaction: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+		BeforeSendTransaction: func(event *sentry.Transaction, _ *sentry.EventHint) *sentry.Transaction {
 			spansCh <- event.Spans
 			return event
 		},
@@ -641,22 +631,20 @@ func TestIntegration_GlobalClientOptions(t *testing.T) {
 	}
 	close(spansCh)
 
-	var got []*sentry.Span
+	var got []*sentry.TransactionSpan
 	for e := range spansCh {
 		got = append(got, e...)
 	}
 
 	optstrans := cmp.Options{
 		cmpopts.IgnoreFields(
-			sentry.Span{},
+			sentry.TransactionSpan{},
 			"TraceID", "SpanID", "ParentSpanID", "StartTime", "EndTime",
-			"mu", "parent", "sampleRate", "ctx", "dynamicSamplingContext", "recorder", "finishOnce", "contexts",
-			"explicitSampled",
 		),
 	}
 
 	gotSpan := got[0]
-	wantSpan := &sentry.Span{
+	wantSpan := &sentry.TransactionSpan{
 		Data: map[string]any{
 			"http.request.method":                 string("POST"),
 			"http.response.status_code":           int(200),
@@ -668,7 +656,6 @@ func TestIntegration_GlobalClientOptions(t *testing.T) {
 		Description: "POST https://example.com",
 		Op:          "http.client",
 		Origin:      "manual",
-		Sampled:     sentry.SampledTrue,
 		Status:      sentry.SpanStatusOK,
 	}
 
@@ -678,12 +665,12 @@ func TestIntegration_GlobalClientOptions(t *testing.T) {
 }
 
 func TestIntegration_NoParentSpan(t *testing.T) {
-	spansCh := make(chan []*sentry.Span, 1)
+	spansCh := make(chan []*sentry.TransactionSpan, 1)
 
 	sentryClient, err := sentry.NewClient(sentry.ClientOptions{
 		EnableTracing:    true,
 		TracesSampleRate: 1.0,
-		BeforeSendTransaction: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+		BeforeSendTransaction: func(event *sentry.Transaction, _ *sentry.EventHint) *sentry.Transaction {
 			spansCh <- event.Spans
 			return event
 		},
@@ -720,7 +707,7 @@ func TestIntegration_NoParentSpan(t *testing.T) {
 	}
 	close(spansCh)
 
-	var got [][]*sentry.Span
+	var got [][]*sentry.TransactionSpan
 	for e := range spansCh {
 		got = append(got, e)
 	}
@@ -843,11 +830,10 @@ func TestRoundTripDoesNotMutateCallerRequest(t *testing.T) {
 				}
 				transaction.Finish()
 				fixture.Flush()
-				events := fixture.Events()
-				require.Len(t, events, 1)
-				assert.Equal(t, "transaction", events[0].Type)
-				require.Len(t, events[0].Spans, 3)
-				for _, span := range events[0].Spans {
+				transactions := fixture.Transactions()
+				require.Len(t, transactions, 1)
+				require.Len(t, transactions[0].Spans, 3)
+				for _, span := range transactions[0].Spans {
 					assert.Equal(t, "http.client", span.Op)
 				}
 			}, sentrytest.WithClientOptions(sentry.ClientOptions{
@@ -936,12 +922,12 @@ func TestDataCollectionFiltersQuerySpanData(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			spansCh := make(chan []*sentry.Span, 1)
+			spansCh := make(chan []*sentry.TransactionSpan, 1)
 			sentryClient, err := sentry.NewClient(sentry.ClientOptions{
 				EnableTracing:    true,
 				TracesSampleRate: 1.0,
 				DataCollection:   tt.dataCollection,
-				BeforeSendTransaction: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+				BeforeSendTransaction: func(event *sentry.Transaction, _ *sentry.EventHint) *sentry.Transaction {
 					spansCh <- event.Spans
 					return event
 				},
@@ -971,7 +957,7 @@ func TestDataCollectionFiltersQuerySpanData(t *testing.T) {
 			}
 			close(spansCh)
 
-			var got *sentry.Span
+			var got *sentry.TransactionSpan
 			for spans := range spansCh {
 				for _, candidate := range spans {
 					if candidate.Op == "http.client" {
@@ -1134,15 +1120,14 @@ func TestTracePropagationTargets(t *testing.T) {
 							transaction.Finish()
 						}
 						fixture.Flush()
-						events := fixture.Events()
 						if !parentSpan {
-							assert.Empty(t, events)
+							assert.Empty(t, fixture.Envelopes())
 							return
 						}
-						require.Len(t, events, 1)
-						assert.Equal(t, "transaction", events[0].Type)
-						require.Len(t, events[0].Spans, 1)
-						span := events[0].Spans[0]
+						transactions := fixture.Transactions()
+						require.Len(t, transactions, 1)
+						require.Len(t, transactions[0].Spans, 1)
+						span := transactions[0].Spans[0]
 						assert.Equal(t, "http.client", span.Op)
 						assert.Equal(t, "GET https://example.com/foo", span.Description)
 						assert.Equal(t, transaction.SpanID, span.ParentSpanID)
