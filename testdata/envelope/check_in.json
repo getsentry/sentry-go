@@ -1,7 +1,6 @@
 {
   "header": {
     "dsn": "https://whatever@sentry.io/1337",
-    "event_id": "volatile",
     "sdk": {
       "integrations": [
         "GlobalTags",
@@ -17,14 +16,7 @@
       ],
       "version": "volatile"
     },
-    "sent_at": "volatile",
-    "trace": {
-      "environment": "test",
-      "public_key": "whatever",
-      "release": "app@1.0.0",
-      "sample_rate": "1",
-      "trace_id": "volatile"
-    }
+    "sent_at": "volatile"
   },
   "items": [
     {
@@ -34,6 +26,12 @@
       },
       "payload": {
         "check_in_id": "volatile",
+        "contexts": {
+          "trace": {
+            "span_id": "volatile",
+            "trace_id": "volatile"
+          }
+        },
         "duration": 2,
         "environment": "test",
         "monitor_config": {
@@ -51,15 +49,6 @@
         "release": "app@1.0.0",
         "status": "ok"
       }
-    },
-    {
-      "header": {
-        "content_type": "text/plain",
-        "filename": "log.txt",
-        "length": "volatile",
-        "type": "attachment"
-      },
-      "payload": "attached"
     }
   ]
 }
