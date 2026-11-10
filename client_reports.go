@@ -7,7 +7,9 @@ import (
 )
 
 // DiscardCounts returns client report counts for a dropped event.
-func (e *Event) DiscardCounts() telemetry.DiscardCounts {
+func (e eventItem) DiscardCounts() telemetry.DiscardCounts { return e.discardCounts() }
+
+func (e *Event) discardCounts() telemetry.DiscardCounts {
 	var counts telemetry.DiscardCounts
 	switch e.Type {
 	case transactionType:
@@ -15,8 +17,10 @@ func (e *Event) DiscardCounts() telemetry.DiscardCounts {
 	default:
 		counts[ratelimit.CountError] = 1
 	}
-	for _, attachment := range e.Attachments {
-		counts[ratelimit.CountAttachment] += uint64(len(attachment.Payload))
+	for _, attachments := range [][]*Attachment{e.sdkMetaData.scopeAttachments, e.Attachments} {
+		for _, attachment := range attachments {
+			counts[ratelimit.CountAttachment] += uint64(len(attachment.Payload))
+		}
 	}
 	return counts
 }

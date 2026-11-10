@@ -111,12 +111,19 @@ func (scope *Scope) ClearBreadcrumbs() {
 	scope.breadcrumbs = []*Breadcrumb{}
 }
 
-// AddAttachment adds new attachment to the current scope.
+// AddAttachment adds a copy of attachment to the current scope.
 func (scope *Scope) AddAttachment(attachment *Attachment) {
+	if attachment == nil {
+		return
+	}
+	// The copy is never modified, so every event of the scope shares it.
+	owned := *attachment
+	owned.Payload = slices.Clone(attachment.Payload)
+
 	scope.mu.Lock()
 	defer scope.mu.Unlock()
 
-	scope.attachments = append(scope.attachments, attachment)
+	scope.attachments = append(scope.attachments, &owned)
 }
 
 // ClearAttachments clears all attachments from the current scope.
@@ -479,7 +486,7 @@ func (scope *Scope) copyToEvent(event *Event, maxBreadcrumbs int) (scopeData, []
 	// Copy slice-backed scope data while holding the read lock. Snapshotting
 	// only the slice headers would race with concurrent append operations.
 	event.Breadcrumbs = mergeBreadcrumbs(scope.breadcrumbs, event.Breadcrumbs, maxBreadcrumbs)
-	event.Attachments = prependSlice(scope.attachments, event.Attachments)
+	event.sdkMetaData.scopeAttachments = prependSlice(scope.attachments, event.sdkMetaData.scopeAttachments)
 	if event.User.IsEmpty() && !scope.user.IsEmpty() {
 		event.User = scope.user
 		event.User.Data = maps.Clone(scope.user.Data)
