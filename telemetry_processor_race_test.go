@@ -14,7 +14,7 @@ import (
 // mutable user data on the SDK.
 func TestTelemetryProcessorRace(_ *testing.T) {
 	// MockTransport would encode on the calling goroutine.
-	client, _ := NewClient(ClientOptions{Dsn: testDsn, Transport: &NoopTransport{}})
+	client, _ := NewClient(ClientOptions{Dsn: testDsn, Transport: &noopTransport{}})
 
 	const numEvents = 100
 	const numMutations = 500
@@ -63,7 +63,7 @@ func TestTelemetryProcessorRaceSpans(t *testing.T) {
 	for _, hook := range []bool{false, true} {
 		t.Run(fmt.Sprintf("hook=%v", hook), func(_ *testing.T) {
 			// MockTransport would encode on the calling goroutine.
-			options := ClientOptions{Dsn: testDsn, EnableTracing: true, TracesSampleRate: 1, Transport: &NoopTransport{}}
+			options := ClientOptions{Dsn: testDsn, EnableTracing: true, TracesSampleRate: 1, Transport: &noopTransport{}}
 			var kept *Transaction
 			if hook {
 				options.BeforeSendTransaction = func(tx *Transaction, _ *EventHint) *Transaction {
