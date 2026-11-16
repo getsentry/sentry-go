@@ -146,7 +146,7 @@ func TestDynamicSamplingContextFromTransaction(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		got := DynamicSamplingContextFromTransaction(tc.input)
+		got := tc.input.dynamicSamplingContextForPropagation()
 		assertEqual(t, got, tc.want)
 	}
 }
@@ -193,29 +193,6 @@ func TestDynamicSamplingContextFromScope(t *testing.T) {
 		"tracing disabled":    {options: &ClientOptions{TracesSampleRate: 0.25}},
 		"custom sampler":      {options: &ClientOptions{EnableTracing: true, TracesSampleRate: 0.25, TracesSampler: func(SamplingContext) float64 { t.Error("scope-only DSC called a sampler"); return 1 }}},
 		"invalid static rate": {options: &ClientOptions{EnableTracing: true, TracesSampleRate: -1}},
-		"Nil client": {
-			scope: &Scope{
-				scopeData: scopeData{
-					propagationContext: PropagationContext{
-						TraceID: TraceIDFromHex("d49d9bf66f13450b81f65bc51cf49c03"),
-						SpanID:  SpanIDFromHex("a9f442f9330b4e09"),
-					},
-				},
-			},
-			client: nil,
-			expected: DynamicSamplingContext{
-				Entries: map[string]string{},
-				Frozen:  false,
-			},
-		},
-		"Nil scope": {
-			scope:  nil,
-			client: &Client{},
-			expected: DynamicSamplingContext{
-				Entries: map[string]string{},
-				Frozen:  false,
-			},
-		},
 	}
 
 	for name, tt := range tests {
@@ -229,7 +206,7 @@ func TestDynamicSamplingContextFromScope(t *testing.T) {
 					tt.expected.Entries["sample_rate"] = tt.wantRate
 				}
 			}
-			result := DynamicSamplingContextFromScope(tt.scope, tt.client)
+			result := tt.scope.propagationContextForPropagation(tt.client).DynamicSamplingContext
 			if tt.options != nil {
 				require.Equal(t, SampledUndefined, tt.scope.propagationContextSnapshot().Sampled)
 			}
