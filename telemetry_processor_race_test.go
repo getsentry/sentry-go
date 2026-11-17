@@ -82,13 +82,13 @@ func TestTelemetryProcessorRaceSpans(t *testing.T) {
 			var wg sync.WaitGroup
 
 			for i := range numTransactions {
-				root := StartTransaction(ctx, fmt.Sprintf("tx %d", i))
+				rootCtx, root := StartSpan(ctx, fmt.Sprintf("tx %d", i))
 				root.SetTag("initial", "value")
 				root.SetData("initial", "value")
 				nested := []string{"initial"}
 				children := make([]*Span, 0, numChildren)
 				for c := range numChildren {
-					child := root.StartChild(fmt.Sprintf("child.op.%d", c))
+					_, child := StartSpan(rootCtx, fmt.Sprintf("child %d", c))
 					child.SetTag("initial", "value")
 					child.SetData("nested", nested)
 					child.Finish()
