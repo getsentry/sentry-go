@@ -132,7 +132,7 @@ func (h *Handler) handle(handler http.Handler) http.HandlerFunc {
 func (h *Handler) recoverWithSentry(r *http.Request) {
 	if err := recover(); err != nil {
 		ctx := r.Context()
-		eventID := sentry.Recover(ctx, err)
+		eventID := sentry.Recover(ctx, err, sentry.WithMechanism("auto.http.go.net/http", false))
 		if eventID != "" && h.waitForDelivery {
 			util.FlushWithTimeout(sentry.ClientFromContext(ctx), h.timeout)
 		}

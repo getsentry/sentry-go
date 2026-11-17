@@ -172,7 +172,7 @@ func (w *Writer) Write(data []byte) (int, error) {
 		return n, nil
 	}
 
-	sentry.CaptureEvent(w.ctx, event)
+	sentry.CaptureEvent(w.ctx, event, sentry.WithMechanism("auto.logging.go.zerolog", true))
 	// should flush before os.Exit
 	if event.Level == sentry.LevelFatal {
 		util.FlushWithTimeout(sentry.ClientFromContext(w.ctx), w.flushTimeout)
@@ -200,7 +200,7 @@ func (w *Writer) WriteLevel(level zerolog.Level, p []byte) (int, error) {
 		return n, nil
 	}
 
-	sentry.CaptureEvent(w.ctx, event)
+	sentry.CaptureEvent(w.ctx, event, sentry.WithMechanism("auto.logging.go.zerolog", true))
 	// should flush before os.Exit
 	if event.Level == sentry.LevelFatal {
 		util.FlushWithTimeout(sentry.ClientFromContext(w.ctx), w.flushTimeout)

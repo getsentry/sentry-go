@@ -128,7 +128,7 @@ func (h *Handler) Handle(handler fasthttp.RequestHandler) fasthttp.RequestHandle
 
 func (h *Handler) recoverWithSentry(requestCtx context.Context, cancel context.CancelFunc) {
 	if err := recover(); err != nil {
-		eventID := sentry.Recover(requestCtx, err)
+		eventID := sentry.Recover(requestCtx, err, sentry.WithMechanism("auto.http.go.fasthttp", false))
 		if eventID != "" && h.waitForDelivery {
 			util.FlushWithTimeout(sentry.ClientFromContext(requestCtx), h.timeout)
 		}
