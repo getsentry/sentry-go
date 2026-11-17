@@ -63,7 +63,7 @@ func TestTelemetryProcessorRaceSpans(t *testing.T) {
 	for _, hook := range []bool{false, true} {
 		t.Run(fmt.Sprintf("hook=%v", hook), func(_ *testing.T) {
 			// MockTransport would encode on the calling goroutine.
-			options := ClientOptions{Dsn: testDsn, EnableTracing: true, TracesSampleRate: 1, Transport: &noopTransport{}}
+			options := ClientOptions{Dsn: testDsn, TracesSampleRate: new(1.0), Transport: &noopTransport{}}
 			var kept *Transaction
 			if hook {
 				options.BeforeSendTransaction = func(tx *Transaction, _ *EventHint) *Transaction {
