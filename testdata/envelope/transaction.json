@@ -22,6 +22,7 @@
       "environment": "test",
       "public_key": "whatever",
       "release": "app@1.0.0",
+      "sample_rand": "volatile",
       "sample_rate": "1",
       "sampled": "true",
       "trace_id": "volatile",
