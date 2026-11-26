@@ -373,6 +373,16 @@ func Test_sentryMeter_SetAttributes(t *testing.T) {
 	assertEqual(t, attrs["key.bool"].AsBool(), true)
 }
 
+func Test_sentryMeter_OptionByPointer(t *testing.T) {
+	ctx, mockTransport := setupMetricsTest()
+	option := WithAttributes(attribute.String("key", "value"))
+	NewMeter(ctx).Count("test.count", 1, &option)
+
+	flushFromContext(ctx, testutils.FlushTimeout())
+
+	assertEqual(t, mockTransport.MetricBatches()[0].Metrics[0].Attributes["key"].AsString(), "value")
+}
+
 func Test_sentryMeter_AttributePrecedence(t *testing.T) {
 	ctx, mockTransport := setupMetricsTest()
 	scope := ScopeFromContext(ctx)
