@@ -70,7 +70,7 @@ func (m *sentryMeter) emit(ctx context.Context, metricType MetricType, name stri
 	}
 	var options meterOptions
 	for _, option := range opts {
-		option(&options)
+		option.applyMeter(&options)
 	}
 	scope, fallbackCtx := scopeAndTraceFallback(ctx, m.fallbackCtx)
 
