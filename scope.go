@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -290,10 +291,29 @@ func (scope *Scope) SetPropagationContext(propagationContext PropagationContext)
 	scope.mu.Lock()
 	defer scope.mu.Unlock()
 
-	if !frozenDSCMatchesTrace(propagationContext.DynamicSamplingContext, propagationContext.TraceID) {
-		propagationContext.DynamicSamplingContext = DynamicSamplingContext{Frozen: true}
+	if dsc := propagationContext.DynamicSamplingContext; dsc.IsFrozen() && (!dsc.HasEntries() || !frozenDSCMatchesTrace(dsc, propagationContext.TraceID)) {
+		// The scope builds the DSC of a trace that comes without one of its own.
+		propagationContext.DynamicSamplingContext = DynamicSamplingContext{}
 	}
 	scope.propagationContext = propagationContext.clone()
+}
+
+// shareDynamicSamplingContext makes the scope and a root that continues its
+// trace use one DSC, the one that was frozen first, and returns it.
+func (scope *Scope) shareDynamicSamplingContext(traceID TraceID, dsc DynamicSamplingContext) DynamicSamplingContext {
+	if scope == GlobalScope() {
+		return dsc
+	}
+	scope.mu.Lock()
+	defer scope.mu.Unlock()
+	propagation := &scope.propagationContext
+	if propagation.TraceID != traceID {
+		return dsc
+	}
+	if !propagation.DynamicSamplingContext.IsFrozen() {
+		propagation.DynamicSamplingContext = dsc
+	}
+	return propagation.clone().DynamicSamplingContext
 }
 
 func (scope *Scope) propagationContextSnapshot() PropagationContext {
@@ -305,7 +325,7 @@ func (scope *Scope) propagationContextSnapshot() PropagationContext {
 
 // keepSamplingDecision records the sampling decision and local sample rate of a
 // root that continues the scope's trace, so spanless telemetry agrees with it.
-func (scope *Scope) keepSamplingDecision(traceID TraceID, sampled Sampled, dsc DynamicSamplingContext) {
+func (scope *Scope) keepSamplingDecision(traceID TraceID, sampled Sampled, sampleRate float64, dsc DynamicSamplingContext) {
 	if scope == GlobalScope() {
 		return
 	}
@@ -318,9 +338,12 @@ func (scope *Scope) keepSamplingDecision(traceID TraceID, sampled Sampled, dsc D
 	if propagation.Sampled == SampledUndefined {
 		propagation.Sampled = sampled
 	}
+	if propagation.rootSampled == SampledUndefined {
+		propagation.rootSampled, propagation.rootSampleRate = sampled, sampleRate
+	}
 	rate, ok := dsc.Entries["sample_rate"]
 	scopeDSC := propagation.DynamicSamplingContext
-	if !ok || !scopeDSC.IsFrozen() || !scopeDSC.HasEntries() {
+	if !ok || !scopeDSC.IsFrozen() {
 		return
 	}
 	if _, set := scopeDSC.Entries["sample_rate"]; !set {
@@ -347,7 +370,14 @@ func freezeDynamicSamplingContext(propagationContext *PropagationContext, client
 	}
 	applyStaticSamplingDecision(propagationContext, client)
 	dsc := dynamicSamplingContextFromPropagationContext(*propagationContext, client)
-	if client.options.tracingEnabled() && propagationContext.Sampled == SampledFalse {
+	switch {
+	case !client.options.tracingEnabled():
+	case propagationContext.rootSampled != SampledUndefined:
+		if rate := propagationContext.rootSampleRate; rate >= 0 && rate <= 1 {
+			dsc.Entries["sample_rate"] = strconv.FormatFloat(rate, 'f', -1, 64)
+		}
+		dsc.Entries["sampled"] = strconv.FormatBool(propagationContext.rootSampled.Bool())
+	case propagationContext.Sampled == SampledFalse:
 		dsc.Entries["sampled"] = "false"
 	}
 	propagationContext.DynamicSamplingContext = dsc

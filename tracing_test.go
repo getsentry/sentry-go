@@ -305,29 +305,23 @@ func TestContinueFromHeaders(t *testing.T) {
 			},
 		},
 		{
-			name:       "sentry-trace and no baggage => we should create a new DSC and freeze it",
+			name:       "sentry-trace and no baggage => the root builds the DSC later",
 			traceStr:   "bc6d53f15eb88f4320054569b8c553d4-b72fa28504b07285-1",
 			baggageStr: "",
 			wantSpan: &Span{
 				TraceID:      TraceIDFromHex("bc6d53f15eb88f4320054569b8c553d4"),
 				ParentSpanID: SpanIDFromHex("b72fa28504b07285"),
 				Sampled:      1,
-				dynamicSamplingContext: DynamicSamplingContext{
-					Frozen: true,
-				},
 			},
 		},
 		{
-			name:       "sentry-trace and malformed baggage => continue with empty frozen DSC",
+			name:       "sentry-trace and malformed baggage => continue without a DSC",
 			traceStr:   "bc6d53f15eb88f4320054569b8c553d4-b72fa28504b07285-1",
 			baggageStr: "invalid baggage @@@",
 			wantSpan: &Span{
 				TraceID:      TraceIDFromHex("bc6d53f15eb88f4320054569b8c553d4"),
 				ParentSpanID: SpanIDFromHex("b72fa28504b07285"),
 				Sampled:      1,
-				dynamicSamplingContext: DynamicSamplingContext{
-					Frozen: true,
-				},
 			},
 		},
 		{
@@ -354,10 +348,9 @@ func TestContinueFromHeaders(t *testing.T) {
 			traceStr:   "bc6d53f15eb88f4320054569b8c553d4-b72fa28504b07285-1",
 			baggageStr: "sentry-trace_id=11111111111111111111111111111111,sentry-sample_rate=0.25",
 			wantSpan: &Span{
-				TraceID:                TraceIDFromHex("bc6d53f15eb88f4320054569b8c553d4"),
-				ParentSpanID:           SpanIDFromHex("b72fa28504b07285"),
-				Sampled:                SampledTrue,
-				dynamicSamplingContext: DynamicSamplingContext{Frozen: true},
+				TraceID:      TraceIDFromHex("bc6d53f15eb88f4320054569b8c553d4"),
+				ParentSpanID: SpanIDFromHex("b72fa28504b07285"),
+				Sampled:      SampledTrue,
 			},
 		},
 		{
@@ -788,6 +781,23 @@ func TestDoesNotCrashWithEmptyContext(_ *testing.T) {
 	tx.Finish()
 }
 
+func TestUnsetStatusIsSentAsOK(t *testing.T) {
+	client, transport := newCaptureTestClient(t, ClientOptions{TracesSampleRate: new(1.0)})
+	ctx, root := StartSpan(ContextWithClient(context.Background(), client), "root")
+	_, child := StartSpan(ctx, "child")
+	child.Finish()
+	CaptureMessage(ctx, "inside the root")
+	root.Finish()
+
+	tx := transport.Transactions()[0]
+	if tx.Trace.Status != SpanStatusOK || tx.Spans[0].Status != SpanStatusOK {
+		t.Errorf("status = %v, child status = %v, want ok for both", tx.Trace.Status, tx.Spans[0].Status)
+	}
+	if got := transport.Events()[0].Contexts[traceContextKey]["status"]; got != "ok" {
+		t.Errorf("status in the trace context of an event = %v, want ok", got)
+	}
+}
+
 func TestGetTransactionWithProperTransactionsSpans(t *testing.T) {
 	ctx := NewTestContext(ClientOptions{})
 	transactionCtx, transaction := StartSpan(ctx, "transaction")
@@ -955,7 +965,6 @@ func TestContextPropagationHeaders(t *testing.T) {
 			{name: "undefined", flags: "00", release: "scope-release"},
 			{name: "sampled", suffix: "-1", flags: "01", release: "scope-release", sampled: SampledTrue},
 			{name: "unsampled", suffix: "-0", flags: "00", release: "scope-release", sampled: SampledFalse},
-			{name: "frozen empty", flags: "00"},
 			{name: "static zero deferred", suffix: "-0", flags: "00", staticZero: true},
 			{name: "static zero sampled", suffix: "-1", flags: "01", sampled: SampledTrue, staticZero: true},
 			{name: "static zero unsampled", suffix: "-0", flags: "00", sampled: SampledFalse, staticZero: true},
@@ -1203,21 +1212,47 @@ func TestScopeKeepsContinuedSampleRate(t *testing.T) {
 	const trace = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb"
 	const baggage = "sentry-trace_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,sentry-public_key=upstream"
 	for _, test := range []struct {
-		name, baggage, want string
+		name, flag, baggage, want, wantSampled         string
+		rootFirst, sampler, secondRoot, rootNotTracing bool
 	}{
+		{name: "no upstream DSC", want: "0.25", wantSampled: "false"},
+		{name: "no upstream DSC, root propagates first", want: "0.25", wantSampled: "false", rootFirst: true},
+		{name: "no upstream DSC, sampled upstream", flag: "-1", want: "1", wantSampled: "true"},
+		{name: "no upstream DSC, unsampled upstream", flag: "-0", want: "0", wantSampled: "false"},
+		{name: "no upstream DSC, sampler overrides upstream", flag: "-0", want: "1", wantSampled: "true", sampler: true},
+		{name: "no upstream DSC, second root", want: "0.25", wantSampled: "false", secondRoot: true},
+		{name: "no upstream DSC, root of a client without tracing", flag: "-1", want: "0.25", rootNotTracing: true},
 		{name: "deferred upstream", baggage: baggage, want: "0.25"},
 		{name: "upstream rate", baggage: baggage + ",sentry-sample_rate=0.5", want: "0.5"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			client, transport := newCaptureTestClient(t, ClientOptions{TracesSampleRate: new(0.25)})
+			options := ClientOptions{TracesSampleRate: new(0.25)}
+			if test.sampler {
+				options.TracesSampler = func(SamplingContext) float64 { return 1 }
+			}
+			client, transport := newCaptureTestClient(t, options)
 			ctx, _ := WithScope(ContextWithClient(context.Background(), client))
-			_, root := StartSpan(ctx, "root", ContinueFromHeaders(trace, test.baggage))
+			rootCtx := ctx
+			if test.rootNotTracing {
+				rootCtx = ContextWithClient(ctx, NewNoopClient())
+			}
+			_, root := StartSpan(rootCtx, "root", ContinueFromHeaders(trace+test.flag, test.baggage))
 			defer root.Finish()
+			if test.secondRoot {
+				_, second := StartSpan(ctx, "second")
+				defer second.Finish()
+			}
+			if test.rootFirst {
+				root.ToBaggage()
+			}
 			require.NotEmpty(t, CaptureMessage(ctx, "spanless"))
 
-			want := root.dynamicSamplingContextForPropagation().Entries
-			require.Equal(t, test.want, want["sample_rate"])
-			require.Equal(t, want, transport.Events()[0].sdkMetaData.dsc.Entries)
+			got := transport.Events()[0].sdkMetaData.dsc.Entries
+			require.Equal(t, test.want, got["sample_rate"])
+			require.Equal(t, test.wantSampled, got["sampled"])
+			if !test.rootNotTracing {
+				require.Equal(t, root.dynamicSamplingContextForPropagation().Entries, got)
+			}
 		})
 	}
 }

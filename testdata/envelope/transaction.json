@@ -78,7 +78,7 @@
             },
             "description": "SELECT 1",
             "op": "db.query",
-            "origin": "auto.http.stdlib",
+            "origin": "manual",
             "status": "ok",
             "tags": {
               "db": "primary"
