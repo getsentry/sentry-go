@@ -348,6 +348,7 @@ func TestCaptureMessagePreservesActiveSpanTraceContext(t *testing.T) {
 				traceIDContextKey: transaction.TraceID.String(),
 				spanIDContextKey:  transaction.SpanID.String(),
 				"op":              "http.server",
+				"status":          "ok",
 				"data":            map[string]any{"http.request.method": http.MethodGet},
 			}, requireSingleEvent(t, transport).Contexts[traceContextKey])
 		})

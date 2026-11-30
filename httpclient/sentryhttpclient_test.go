@@ -100,7 +100,7 @@ func TestIntegration(t *testing.T) {
 				},
 				Description: "GET https://example.com/foo",
 				Op:          "http.client",
-				Origin:      "manual",
+				Origin:      "auto.http.stdlib.client",
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -121,7 +121,7 @@ func TestIntegration(t *testing.T) {
 				},
 				Description: "GET https://example.com:443/foo/bar",
 				Op:          "http.client",
-				Origin:      "manual",
+				Origin:      "auto.http.stdlib.client",
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -142,7 +142,7 @@ func TestIntegration(t *testing.T) {
 				},
 				Description: "HEAD https://example.com:8443/foo",
 				Op:          "http.client",
-				Origin:      "manual",
+				Origin:      "auto.http.stdlib.client",
 				Status:      sentry.SpanStatusInvalidArgument,
 			},
 		},
@@ -162,7 +162,7 @@ func TestIntegration(t *testing.T) {
 				},
 				Description: "POST https://example.com:4321/secret",
 				Op:          "http.client",
-				Origin:      "manual",
+				Origin:      "auto.http.stdlib.client",
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -178,7 +178,7 @@ func TestIntegration(t *testing.T) {
 				},
 				Description: "POST https://example.com",
 				Op:          "http.client",
-				Origin:      "manual",
+				Origin:      "auto.http.stdlib.client",
 				Status:      sentry.SpanStatusInternalError,
 			},
 		},
@@ -196,7 +196,7 @@ func TestIntegration(t *testing.T) {
 				},
 				Description: "OPTIONS https://example.com",
 				Op:          "http.client",
-				Origin:      "manual",
+				Origin:      "auto.http.stdlib.client",
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -217,7 +217,7 @@ func TestIntegration(t *testing.T) {
 				},
 				Description: "GET https://example.com/foo/bar",
 				Op:          "http.client",
-				Origin:      "manual",
+				Origin:      "auto.http.stdlib.client",
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -238,7 +238,7 @@ func TestIntegration(t *testing.T) {
 				},
 				Description: "GET https://example.net/foo/bar",
 				Op:          "http.client",
-				Origin:      "manual",
+				Origin:      "auto.http.stdlib.client",
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -651,7 +651,7 @@ func TestIntegration_GlobalClientOptions(t *testing.T) {
 		},
 		Description: "POST https://example.com",
 		Op:          "http.client",
-		Origin:      "manual",
+		Origin:      "auto.http.stdlib.client",
 		Status:      sentry.SpanStatusOK,
 	}
 
@@ -1004,7 +1004,17 @@ func TestFrozenBaggageReplacesPreviousTrace(t *testing.T) {
 			forwarded := capture.requests[0]
 			require.Nil(t, sentry.SpanFromContext(forwarded.Context()))
 			require.Equal(t, sentry.GetTraceparent(ctx), forwarded.Header.Get(sentry.SentryTraceHeader))
-			require.Equal(t, test.want, forwarded.Header.Get(sentry.SentryBaggageHeader))
+			baggage := forwarded.Header.Get(sentry.SentryBaggageHeader)
+			if test.incoming != "" {
+				require.Equal(t, test.want, baggage)
+			} else {
+				// A trace continued without a DSC gets one built here.
+				require.Contains(t, baggage, "sentry-trace_id=11111111111111111111111111111111")
+				require.Contains(t, baggage, test.want)
+				for _, stale := range []string{"sentry-release=old", "sentry-extra=stale", "not-valid"} {
+					require.NotContains(t, baggage, stale)
+				}
+			}
 			require.Equal(t, original, request.Header)
 		})
 	}

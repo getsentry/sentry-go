@@ -17,6 +17,11 @@ type PropagationContext struct {
 	ParentSpanID           SpanID                 `json:"parent_span_id,omitzero"`
 	Sampled                Sampled                `json:"-"`
 	DynamicSamplingContext DynamicSamplingContext `json:"-"`
+
+	// rootSampled and rootSampleRate are the decision of a root span started
+	// for this trace, which the DSC has to report.
+	rootSampled    Sampled
+	rootSampleRate float64
 }
 
 func (p PropagationContext) clone() PropagationContext {
@@ -49,7 +54,7 @@ func NewPropagationContext() PropagationContext {
 
 // PropagationContextFromHeaders extracts incoming trace and sampling metadata.
 // Malformed baggage returns an error together with a usable propagation context;
-// a valid sentry-trace header is retained with empty, frozen sampling metadata.
+// a valid sentry-trace header is retained without sampling metadata.
 func PropagationContextFromHeaders(trace, baggage string) (PropagationContext, error) {
 	p := NewPropagationContext()
 	parsed, dsc, valid, err := parseIncomingTrace(trace, baggage)
@@ -59,8 +64,6 @@ func PropagationContextFromHeaders(trace, baggage string) (PropagationContext, e
 		p.Sampled = parsed.Sampled
 		if dscMatchesTrace(parsed, dsc) {
 			p.DynamicSamplingContext = dsc
-		} else {
-			p.DynamicSamplingContext = DynamicSamplingContext{Frozen: true}
 		}
 	}
 	return p, err

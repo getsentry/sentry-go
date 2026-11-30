@@ -240,6 +240,9 @@ type Transport interface {
 | `SamplingContext.Parent` | Use `ParentSampled` and `ParentSampleRate` for the upstream decision |
 | `DynamicSamplingContextFromTransaction`, `DynamicSamplingContextFromScope` | Removed. Read the propagated values with `span.ToBaggage()` or `GetBaggage(ctx)` |
 | `MergeBaggage` | Removed; it was an SDK internal |
+| A trace continued from `sentry-trace` without `baggage` propagated no baggage and sent no `trace` envelope header | The SDK builds the sampling context of that trace itself, as it does for a trace it starts |
+| A child span inherited the origin of its parent | A span is `manual` unless it is started with `WithSpanOrigin`; `sentryhttpclient` spans are `auto.http.stdlib.client` |
+| A span or transaction without a status was sent without one | It is sent with the status `ok` |
 
 </details>
 

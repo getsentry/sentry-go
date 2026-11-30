@@ -24,6 +24,8 @@ import (
 	"github.com/getsentry/sentry-go/internal/traceutils"
 )
 
+const spanOrigin sentry.SpanOrigin = "auto.http.stdlib.client"
+
 // SentryRoundTripTracerOption provides a specific type in which defines the option for SentryRoundTripper.
 type SentryRoundTripTracerOption func(*SentryRoundTripper)
 
@@ -91,7 +93,10 @@ func (s *SentryRoundTripper) RoundTrip(request *http.Request) (*http.Response, e
 	}
 	descriptionURL := url.URL{Scheme: request.URL.Scheme, Host: request.URL.Host, Path: request.URL.Path, RawPath: request.URL.RawPath}
 
-	ctx, span := sentry.StartSpan(ctx, fmt.Sprintf("%s %s", request.Method, descriptionURL.String()), sentry.WithOpName("http.client"))
+	ctx, span := sentry.StartSpan(ctx, fmt.Sprintf("%s %s", request.Method, descriptionURL.String()),
+		sentry.WithOpName("http.client"),
+		sentry.WithSpanOrigin(spanOrigin),
+	)
 	defer span.Finish()
 
 	if query := dc.FilterQueryString(request.URL.RawQuery); query != "" {

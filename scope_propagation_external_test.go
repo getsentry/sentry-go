@@ -19,7 +19,7 @@ func TestBaggageBeforeClientBinding(t *testing.T) {
 	}{
 		{name: "local trace"},
 		{name: "incoming DSC", incoming: true, baggage: "sentry-trace_id=11111111111111111111111111111111,sentry-public_key=upstream,sentry-release=upstream,sentry-sample_rand=0.5"},
-		{name: "incoming frozen empty DSC", incoming: true},
+		{name: "incoming trace without DSC", incoming: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -42,7 +42,7 @@ func TestBaggageBeforeClientBinding(t *testing.T) {
 
 			after, err := sentry.DynamicSamplingContextFromHeader([]byte(sentry.GetBaggage(ctx)))
 			require.NoError(t, err)
-			if test.incoming {
+			if test.baggage != "" {
 				require.Equal(t, want.Entries, after.Entries)
 			} else {
 				require.Equal(t, "public", after.Entries["public_key"])
