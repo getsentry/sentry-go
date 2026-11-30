@@ -131,7 +131,11 @@ type Meter interface {
 }
 
 // MeterOption configures a metric recording call.
-type MeterOption func(*meterOptions)
+type MeterOption interface{ applyMeter(*meterOptions) }
+
+type meterOptionFunc func(*meterOptions)
+
+func (f meterOptionFunc) applyMeter(o *meterOptions) { f(o) }
 
 type meterOptions struct {
 	unit       string
@@ -140,25 +144,30 @@ type meterOptions struct {
 
 // WithUnit sets the unit for the metric (e.g., "millisecond", "byte").
 func WithUnit(unit string) MeterOption {
-	return func(o *meterOptions) {
+	return meterOptionFunc(func(o *meterOptions) {
 		o.unit = unit
+	})
+}
+
+// AttributesOption is the option [WithAttributes] returns. It is a [MeterOption].
+type AttributesOption struct{ attrs []attribute.Builder }
+
+func (a AttributesOption) applyMeter(o *meterOptions) {
+	if o.attributes == nil {
+		o.attributes = make(map[string]attribute.Value, len(a.attrs))
+	}
+	for _, attr := range a.attrs {
+		if attr.Value.Type() == attribute.INVALID {
+			debuglog.Printf("invalid attribute: %v", attr)
+			continue
+		}
+		o.attributes[attr.Key] = attr.Value
 	}
 }
 
 // WithAttributes sets attributes for the metric.
-func WithAttributes(attrs ...attribute.Builder) MeterOption {
-	return func(o *meterOptions) {
-		if o.attributes == nil {
-			o.attributes = make(map[string]attribute.Value, len(attrs))
-		}
-		for _, a := range attrs {
-			if a.Value.Type() == attribute.INVALID {
-				debuglog.Printf("invalid attribute: %v", a)
-				continue
-			}
-			o.attributes[a.Key] = a.Value
-		}
-	}
+func WithAttributes(attrs ...attribute.Builder) AttributesOption {
+	return AttributesOption{attrs}
 }
 
 // Attachment allows associating files with your events to aid in investigation.
