@@ -1,6 +1,7 @@
 package sentry
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -106,6 +107,7 @@ func StartSpan(ctx context.Context, name string, options ...SpanOption) (context
 		// defaults
 		StartTime: time.Now(),
 		Sampled:   SampledUndefined,
+		Origin:    SpanOriginManual,
 
 		ctx:    context.WithValue(ctx, spanContextKey{}, &span),
 		parent: parent,
@@ -117,12 +119,10 @@ func StartSpan(ctx context.Context, name string, options ...SpanOption) (context
 		span.Description = name
 		span.TraceID = parent.TraceID
 		span.ParentSpanID = parent.SpanID
-		span.Origin = parent.Origin
 	} else {
 		span.Name = name
 		// Only set the Source if this is a transaction
 		span.Source = SourceCustom
-		span.Origin = SpanOriginManual
 
 		// Implementation note:
 		//
@@ -178,8 +178,8 @@ func StartSpan(ctx context.Context, name string, options ...SpanOption) (context
 
 	span.recorder.record(&span)
 
-	if scope := ScopeFromContext(ctx); scope != nil && !hasParent {
-		scope.keepSamplingDecision(span.TraceID, span.Sampled, span.dynamicSamplingContext)
+	if scope := ScopeFromContext(ctx); scope != nil && !hasParent && span.clientOptions(client).tracingEnabled() {
+		scope.keepSamplingDecision(span.TraceID, span.Sampled, span.sampleRate, span.dynamicSamplingContext)
 	}
 
 	return span.ctx, &span
@@ -215,7 +215,7 @@ func (s *Span) detached() *TransactionSpan {
 		ParentSpanID: s.ParentSpanID,
 		Op:           s.Op,
 		Description:  s.Description,
-		Status:       s.Status,
+		Status:       cmp.Or(s.Status, SpanStatusOK),
 		Tags:         maps.Clone(s.Tags),
 		StartTime:    s.StartTime,
 		EndTime:      s.EndTime,
@@ -353,7 +353,11 @@ func (s *Span) dynamicSamplingContextForPropagation() DynamicSamplingContext {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if !t.dynamicSamplingContext.IsFrozen() {
-		t.dynamicSamplingContext = dynamicSamplingContextFromTransaction(t, ClientFromContext(t.ctx))
+		dsc := dynamicSamplingContextFromTransaction(t, ClientFromContext(t.ctx))
+		if scope := ScopeFromContext(t.ctx); scope != nil && dsc.IsFrozen() {
+			dsc = scope.shareDynamicSamplingContext(t.TraceID, dsc)
+		}
+		t.dynamicSamplingContext = dsc
 	}
 	return DynamicSamplingContext{
 		Entries: maps.Clone(t.dynamicSamplingContext.Entries),
@@ -633,6 +637,7 @@ func (s *Span) toTransaction() *Transaction {
 
 	trace := s.traceContextLockFree()
 	trace.Origin = s.Origin
+	trace.Status = cmp.Or(trace.Status, SpanStatusOK)
 	return &Transaction{
 		Name:      s.Name,
 		StartTime: s.StartTime,
@@ -774,9 +779,9 @@ type SpanStatus uint8
 // `transaction.status:unknown` return both transactions/spans with status
 // `null` or `"unknown"`. Searches for `transaction.status:""` return nothing.
 //
-// With that in mind, the Go SDK default is SpanStatusUndefined, which is
-// null/omitted when serializing to JSON, but integrations may update the status
-// automatically based on contextual information.
+// With that in mind, a span whose status was never set is sent as "ok", but
+// integrations may update the status automatically based on contextual
+// information.
 
 const (
 	SpanStatusUndefined SpanStatus = iota
@@ -961,7 +966,7 @@ func ContinueFromHeaders(trace, baggage string) SpanOption {
 		parsed, dsc, ok, _ := parseIncomingTrace(trace, baggage)
 		if ok && shouldContinueTrace(ClientFromContext(s.ctx), dsc) {
 			if !dscMatchesTrace(parsed, dsc) {
-				dsc = DynamicSamplingContext{Frozen: true}
+				dsc = DynamicSamplingContext{}
 			}
 			propagation.TraceID = parsed.TraceID
 			propagation.ParentSpanID = parsed.ParentSpanID
@@ -993,12 +998,12 @@ func parseIncomingTrace(traceHeader, baggageHeader string) (TraceParentContext, 
 	if !valid {
 		return TraceParentContext{}, DynamicSamplingContext{}, false, err
 	}
-	dsc.Frozen = true
 	if !dsc.HasEntries() {
-		dsc.Entries = nil
-	} else {
-		backfillSampleRand(trace, dsc)
+		// The local root builds the DSC of a trace that arrives without one.
+		return trace, DynamicSamplingContext{}, true, err
 	}
+	dsc.Frozen = true
+	backfillSampleRand(trace, dsc)
 	return trace, dsc, true, err
 }
 

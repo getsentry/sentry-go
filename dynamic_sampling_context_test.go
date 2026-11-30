@@ -263,11 +263,16 @@ func TestDynamicSamplingContextFromScope(t *testing.T) {
 				propagation.DynamicSamplingContext = dsc
 				scope.SetPropagationContext(propagation)
 				dsc.Entries["release"] = "caller mutation"
-				want := DynamicSamplingContext{Frozen: true}
+				baggage := GetBaggage(ctx)
+				want := scope.propagationContextSnapshot().DynamicSamplingContext
 				if test.matching {
-					want.Entries = map[string]string{traceIDContextKey: trace, "release": "upstream"}
+					require.Equal(t, map[string]string{traceIDContextKey: trace, "release": "upstream"}, want.Entries)
+				} else {
+					// The scope builds the DSC of its own trace.
+					require.Equal(t, propagation.TraceID.String(), want.Entries[traceIDContextKey])
+					require.NotEqual(t, "upstream", want.Entries["release"])
 				}
-				assertBaggageStringsEqual(t, GetBaggage(ctx), want.String())
+				assertBaggageStringsEqual(t, baggage, want.String())
 				require.NotEmpty(t, CaptureMessage(ctx, "frozen"))
 				for _, envelope := range transport.Envelopes() {
 					if !maps.Equal(want.Entries, envelope.Header.Trace) {

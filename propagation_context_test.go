@@ -87,16 +87,12 @@ func TestPropagationContextFromHeaders(t *testing.T) {
 			},
 		},
 		{
-			// sentry-trace and no baggage => we should create a new DSC and freeze it
-			// immediately.
+			// sentry-trace and no baggage => no DSC; it is built for the trace later
 			traceStr:   "bc6d53f15eb88f4320054569b8c553d4-b72fa28504b07285-1",
 			baggageStr: "",
 			want: PropagationContext{
 				TraceID:      TraceIDFromHex("bc6d53f15eb88f4320054569b8c553d4"),
 				ParentSpanID: SpanIDFromHex("b72fa28504b07285"),
-				DynamicSamplingContext: DynamicSamplingContext{
-					Frozen: true,
-				},
 			},
 		},
 		{
@@ -153,7 +149,7 @@ func TestPropagationContextFromHeadersMalformedBaggageRetainsTrace(t *testing.T)
 	if got := p.TraceID.String(); got != "11111111111111111111111111111111" {
 		t.Fatalf("TraceID = %s", got)
 	}
-	if p.Sampled != SampledTrue || !p.DynamicSamplingContext.Frozen || p.DynamicSamplingContext.HasEntries() {
+	if p.Sampled != SampledTrue || p.DynamicSamplingContext.Frozen || p.DynamicSamplingContext.HasEntries() {
 		t.Fatalf("unexpected propagation context: %#v", p)
 	}
 

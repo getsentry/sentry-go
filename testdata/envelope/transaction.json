@@ -90,7 +90,7 @@
             },
             "description": "SELECT 1",
             "op": "db.query",
-            "origin": "auto.http.stdlib",
+            "origin": "manual",
             "parent_span_id": "volatile",
             "span_id": "volatile",
             "start_timestamp": "volatile",

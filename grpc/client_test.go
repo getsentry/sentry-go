@@ -208,11 +208,12 @@ func TestUnaryClientInterceptor_PropagatesScopeWithoutSpan(t *testing.T) {
 		existing  []string
 		incoming  string
 		want      string
+		malformed bool
 	}{
 		{name: "generated", existing: []string{"othervendor=value", "sentry-release=old,sentry-extra=stale"}},
-		{name: "frozen empty", continued: true, existing: []string{"othervendor=value", "sentry-release=old,sentry-extra=stale"}, want: "othervendor=value"},
+		{name: "continued without DSC", continued: true, existing: []string{"othervendor=value", "sentry-release=old,sentry-extra=stale"}},
 		{name: "frozen baggage without trace ID", continued: true, existing: []string{"othervendor=value", "sentry-release=old,sentry-extra=stale"}, incoming: "sentry-sample_rand=0.5", want: "sentry-sample_rand=0.5,othervendor=value"},
-		{name: "frozen empty with malformed baggage", continued: true, existing: []string{"not-valid"}},
+		{name: "continued without DSC, malformed baggage", continued: true, existing: []string{"not-valid"}, malformed: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -232,10 +233,12 @@ func TestUnaryClientInterceptor_PropagatesScopeWithoutSpan(t *testing.T) {
 				require.True(t, ok)
 				require.Equal(t, []string{wantTrace}, md.Get(sentry.SentryTraceHeader))
 				value := strings.Join(md.Get(sentry.SentryBaggageHeader), ",")
-				if test.continued {
+				if test.incoming != "" {
 					require.Equal(t, test.want, value)
 				} else {
-					require.Contains(t, value, "othervendor=value")
+					if !test.malformed {
+						require.Contains(t, value, "othervendor=value")
+					}
 					require.Contains(t, value, "sentry-release=scope-release")
 					require.NotContains(t, value, "sentry-release=old")
 					require.NotContains(t, value, "sentry-extra=stale")
