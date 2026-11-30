@@ -228,13 +228,13 @@ func (s *Span) StartChild(operation string, options ...SpanOption) *Span {
 }
 
 // detached returns a copy of the span's payload that s no longer writes to.
-func (s *Span) detached() *Span {
+func (s *Span) detached() *TransactionSpan {
 	s.mu.RLock()
-	span := &Span{
+	defer s.mu.RUnlock()
+	return &TransactionSpan{
 		TraceID:      s.TraceID,
 		SpanID:       s.SpanID,
 		ParentSpanID: s.ParentSpanID,
-		Name:         s.Name,
 		Op:           s.Op,
 		Description:  s.Description,
 		Status:       s.Status,
@@ -244,9 +244,6 @@ func (s *Span) detached() *Span {
 		Data:         maps.Clone(s.Data),
 		Origin:       s.Origin,
 	}
-	s.mu.RUnlock()
-	ownValues(span.Data)
-	return span
 }
 
 // SetTag sets a tag on the span. It is recommended to use SetTag instead of
@@ -483,12 +480,12 @@ func (s *Span) doFinish() {
 		transactionDiscardCounts(uint64(len(children))).Record(client.reports, report.ReasonSampleRate)
 		return
 	}
-	event := s.toEvent()
+	dsc := s.dynamicSamplingContextForPropagation()
 
 	// TODO(tracing): add breadcrumbs
 	// (see https://github.com/getsentry/sentry-python/blob/f6f3525f8812f609/sentry_sdk/tracing.py#L372)
 
-	client.capture(s.ctx, event, resolveCaptureOptions(s.ctx))
+	client.captureTransaction(s.ctx, s.toTransaction(), dsc.Entries)
 }
 
 // sentryTracePattern matches either
@@ -647,17 +644,12 @@ func (s *Span) applyLocalSampleRate() {
 	}
 }
 
-func (s *Span) toEvent() *Event {
-	dsc := s.dynamicSamplingContextForPropagation()
+func (s *Span) toTransaction() *Transaction {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if !s.IsTransaction() {
-		return nil // only transactions can be transformed into events
-	}
-
 	children := s.recorder.children()
-	finished := make([]*Span, 0, len(children))
+	finished := make([]*TransactionSpan, 0, len(children))
 	for _, child := range children {
 		child.mu.RLock()
 		unfinished := child.EndTime.IsZero()
@@ -666,7 +658,7 @@ func (s *Span) toEvent() *Event {
 			debuglog.Printf("Dropped unfinished span: Op=%q TraceID=%s SpanID=%s", child.Op, child.TraceID, child.SpanID)
 			continue
 		}
-		finished = append(finished, child)
+		finished = append(finished, child.detached())
 	}
 
 	contexts := make(map[string]Context, len(s.contexts)+1)
@@ -681,19 +673,15 @@ func (s *Span) toEvent() *Event {
 		transactionSource = SourceCustom
 	}
 
-	return &Event{
-		Type:        transactionType,
-		Transaction: s.Name,
-		Contexts:    contexts,
-		Tags:        maps.Clone(s.Tags),
-		Timestamp:   s.EndTime,
-		StartTime:   s.StartTime,
-		Spans:       finished,
+	return &Transaction{
+		Name:      s.Name,
+		StartTime: s.StartTime,
+		EndTime:   s.EndTime,
+		Spans:     finished,
+		Tags:      maps.Clone(s.Tags),
+		Contexts:  contexts,
 		TransactionInfo: &TransactionInfo{
 			Source: transactionSource,
-		},
-		sdkMetaData: SDKMetaData{
-			dsc: dsc,
 		},
 	}
 }
