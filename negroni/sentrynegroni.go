@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/attribute"
 	"github.com/getsentry/sentry-go/internal/httputils"
 	"github.com/getsentry/sentry-go/internal/traceutils"
 	"github.com/getsentry/sentry-go/internal/util"
@@ -69,11 +70,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.Ha
 			traceutils.GetHTTPSpanName(r),
 			options...,
 		)
-		transaction.SetData("http.request.method", r.Method)
+		transaction.SetAttributes(attribute.String("http.request.method", r.Method))
 		defer func() {
 			status := rw.Status()
-			transaction.Status = sentry.HTTPtoSpanStatus(status)
-			transaction.SetData("http.response.status_code", status)
+			transaction.SetStatus(sentry.HTTPtoSpanStatus(status))
+			transaction.SetAttributes(attribute.Int("http.response.status_code", status))
 			transaction.Finish()
 		}()
 	}

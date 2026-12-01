@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/getsentry/sentry-go/attribute"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/assert"
@@ -196,6 +197,32 @@ func TestSetData(t *testing.T) {
 	span.SetData("key.slice", []string{"foo", "bar"})
 	if (span.Data == nil) || (span.Data["key"] != "value") || (span.Data["key.number"] != 123) || (span.Data["key.bool"] != true) || !reflect.DeepEqual(span.Data["key.slice"], []string{"foo", "bar"}) {
 		t.Fatalf("Data mismatch, got %v", span.Data)
+	}
+}
+
+func TestSetAttributes(t *testing.T) {
+	client, transport := newCaptureTestClient(t, ClientOptions{TracesSampleRate: new(1.0)})
+	ctx, root := StartSpan(ContextWithClient(context.Background(), client), "root")
+	_, child := StartSpan(ctx, "child")
+	child.SetAttributes(
+		attribute.String("sentry.op", "db.query"),
+		attribute.String("sentry.origin", "auto.db"),
+		attribute.StringSlice("tables", []string{"users"}),
+		attribute.Builder{Key: "invalid"},
+		attribute.Builder{Key: "sentry.op"},
+		attribute.Bool("sentry.origin", true),
+	)
+	child.Finish()
+	root.SetAttributes(attribute.Int("n", 1))
+	root.SetAttributes(attribute.Int("n", 2), attribute.String("sentry.segment.name.source", "route"))
+	root.Finish()
+
+	tx := transport.Transactions()[0]
+	span := tx.Spans[0]
+	got := []any{tx.Trace.Data, tx.TransactionInfo.Source, span.Op, span.Origin, span.Data}
+	want := []any{map[string]any{"n": 2.0}, SourceRoute, "db.query", SpanOrigin("auto.db"), map[string]any{"tables": []any{"users"}}}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("sent transaction mismatch (-want +got):\n%s", diff)
 	}
 }
 

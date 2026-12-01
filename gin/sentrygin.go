@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/attribute"
 	"github.com/getsentry/sentry-go/internal/util"
 	"github.com/gin-gonic/gin"
 )
@@ -85,11 +86,11 @@ func (h *handler) handle(c *gin.Context) {
 			fmt.Sprintf("%s %s", c.Request.Method, transactionName),
 			options...,
 		)
-		transaction.SetData("http.request.method", c.Request.Method)
+		transaction.SetAttributes(attribute.String("http.request.method", c.Request.Method))
 		defer func() {
 			status := c.Writer.Status()
-			transaction.Status = sentry.HTTPtoSpanStatus(status)
-			transaction.SetData("http.response.status_code", status)
+			transaction.SetStatus(sentry.HTTPtoSpanStatus(status))
+			transaction.SetAttributes(attribute.Int("http.response.status_code", status))
 			transaction.Finish()
 		}()
 	}

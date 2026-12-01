@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/attribute"
 )
 
 const (
@@ -24,7 +25,7 @@ func startQuerySpan(ctx context.Context, conn *sentryConn, cfg *config, op, quer
 
 	span := startSpan(ctx, cfg, spanParent(ctx, conn), op, description)
 	if span != nil {
-		span.SetData("db.query.text", description)
+		span.SetAttributes(attribute.String("db.query.text", description))
 	}
 
 	// TODO: add the remaining db span attributes once we have a proper query
@@ -68,28 +69,28 @@ func setSQLData(_ context.Context, span *sentry.Span, cfg *config) {
 		return
 	}
 	if cfg.system != "" {
-		span.SetData("db.system.name", string(cfg.system))
+		span.SetAttributes(attribute.String("db.system.name", string(cfg.system)))
 	}
 	if cfg.driverName != "" {
-		span.SetData("db.driver.name", cfg.driverName)
+		span.SetAttributes(attribute.String("db.driver.name", cfg.driverName))
 	}
 	if cfg.dbName != "" {
-		span.SetData("db.namespace", cfg.dbName)
+		span.SetAttributes(attribute.String("db.namespace", cfg.dbName))
 	}
 	if cfg.dbUser != "" {
-		span.SetData("db.user", cfg.dbUser)
+		span.SetAttributes(attribute.String("db.user", cfg.dbUser))
 	}
 	if cfg.host != "" {
-		span.SetData("server.address", cfg.host)
+		span.SetAttributes(attribute.String("server.address", cfg.host))
 	}
 	if cfg.port != 0 {
-		span.SetData("server.port", cfg.port)
+		span.SetAttributes(attribute.Int("server.port", cfg.port))
 	}
 	if cfg.socketAddress != "" {
-		span.SetData("server.socket.address", cfg.socketAddress)
+		span.SetAttributes(attribute.String("server.socket.address", cfg.socketAddress))
 	}
 	if cfg.socketPort != 0 {
-		span.SetData("server.socket.port", cfg.socketPort)
+		span.SetAttributes(attribute.Int("server.socket.port", cfg.socketPort))
 	}
 }
 
@@ -102,9 +103,9 @@ func finishSpan(span *sentry.Span, err error) {
 		return
 	}
 	if err != nil {
-		span.Status = sentry.SpanStatusInternalError
+		span.SetStatus(sentry.SpanStatusInternalError)
 	} else {
-		span.Status = sentry.SpanStatusOK
+		span.SetStatus(sentry.SpanStatusOK)
 	}
 	span.Finish()
 }

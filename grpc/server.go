@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/attribute"
 	"github.com/getsentry/sentry-go/internal/util"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -84,12 +85,12 @@ func startServerTransaction(ctx context.Context, fullMethod string) (context.Con
 			sentry.WithSpanOrigin(sentry.SpanOriginGrpc),
 		)
 		if service != "" {
-			transaction.SetData("rpc.service", service)
+			transaction.SetAttributes(attribute.String("rpc.service", service))
 		}
 		if method != "" {
-			transaction.SetData("rpc.method", method)
+			transaction.SetAttributes(attribute.String("rpc.method", method))
 		}
-		transaction.SetData("rpc.system", "grpc")
+		transaction.SetAttributes(attribute.String("rpc.system", "grpc"))
 	}
 
 	return ctx, transaction, owned
@@ -97,8 +98,8 @@ func startServerTransaction(ctx context.Context, fullMethod string) (context.Con
 
 func setRPCStatus(span *sentry.Span, err error) {
 	code := grpcStatusCode(err)
-	span.Status = toSpanStatus(code)
-	span.SetData("rpc.grpc.status_code", int(code))
+	span.SetStatus(toSpanStatus(code))
+	span.SetAttributes(attribute.Int("rpc.grpc.status_code", int(code)))
 }
 
 func grpcStatusCode(err error) codes.Code {

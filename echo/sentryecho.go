@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/attribute"
 	"github.com/getsentry/sentry-go/internal/debuglog"
 	"github.com/getsentry/sentry-go/internal/util"
 	"github.com/labstack/echo/v5"
@@ -88,7 +89,7 @@ func (h *handler) handle(next echo.HandlerFunc) echo.HandlerFunc {
 				fmt.Sprintf("%s %s", r.Method, transactionName),
 				options...,
 			)
-			transaction.SetData("http.request.method", r.Method)
+			transaction.SetAttributes(attribute.String("http.request.method", r.Method))
 			defer func() {
 				var status int
 				if resp, err := echo.UnwrapResponse(ctx.Response()); err == nil && resp.Status != 0 {
@@ -103,8 +104,8 @@ func (h *handler) handle(next echo.HandlerFunc) echo.HandlerFunc {
 				if status == 0 {
 					debuglog.Printf("sentryecho: unable to determine HTTP response status code")
 				} else {
-					transaction.Status = sentry.HTTPtoSpanStatus(status)
-					transaction.SetData("http.response.status_code", status)
+					transaction.SetStatus(sentry.HTTPtoSpanStatus(status))
+					transaction.SetAttributes(attribute.Int("http.response.status_code", status))
 				}
 				transaction.Finish()
 			}()

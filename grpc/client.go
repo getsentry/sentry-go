@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/attribute"
 	"github.com/getsentry/sentry-go/internal/traceutils"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -63,12 +64,12 @@ func startClientSpan(ctx context.Context, method string) (context.Context, *sent
 		sentry.WithSpanOrigin(sentry.SpanOriginGrpc),
 	)
 	if service != "" {
-		span.SetData("rpc.service", service)
+		span.SetAttributes(attribute.String("rpc.service", service))
 	}
 	if rpcMethod != "" {
-		span.SetData("rpc.method", rpcMethod)
+		span.SetAttributes(attribute.String("rpc.method", rpcMethod))
 	}
-	span.SetData("rpc.system", "grpc")
+	span.SetAttributes(attribute.String("rpc.system", "grpc"))
 
 	ctx = createOrUpdateMetadata(ctx)
 	return ctx, span
