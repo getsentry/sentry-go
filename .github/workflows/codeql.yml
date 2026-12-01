@@ -71,6 +71,6 @@ jobs:
     #   ./location_of_script_within_repo/buildscript.sh
 
     - name: Perform CodeQL Analysis
-      uses: github/codeql-action/analyze@256d634097be96e792d6764f9edaefc4320557b1 # v4
+      uses: github/codeql-action/analyze@394261f58ca899c6084b9e4e4e20d50ca22a19f7 # v4
       with:
         category: "/language:${{matrix.language}}"
