@@ -20,6 +20,7 @@ import (
 	"strings"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/attribute"
 	"github.com/getsentry/sentry-go/internal/httputils"
 	"github.com/getsentry/sentry-go/internal/traceutils"
 )
@@ -100,13 +101,13 @@ func (s *SentryRoundTripper) RoundTrip(request *http.Request) (*http.Response, e
 	defer span.Finish()
 
 	if query := dc.FilterQueryString(request.URL.RawQuery); query != "" {
-		span.SetData("http.query", "?"+query)
+		span.SetAttributes(attribute.String("http.query", "?"+query))
 	}
-	span.SetData("http.request.method", request.Method)
-	span.SetData("server.address", request.URL.Hostname())
-	span.SetData("server.port", request.URL.Port())
+	span.SetAttributes(attribute.String("http.request.method", request.Method))
+	span.SetAttributes(attribute.String("server.address", request.URL.Hostname()))
+	span.SetAttributes(attribute.String("server.port", request.URL.Port()))
 	for key, value := range filterOutgoingRequestHeaders(dc, request.Header) {
-		span.SetData("http.request.header."+strings.ToLower(key), value)
+		span.SetAttributes(attribute.String("http.request.header."+strings.ToLower(key), value))
 	}
 	if propagate {
 		request = addTraceHeaders(ctx, request, clientOptions.PropagateTraceparent)
@@ -126,21 +127,21 @@ func (s *SentryRoundTripper) RoundTrip(request *http.Request) (*http.Response, e
 
 	response, err := s.originalRoundTripper.RoundTrip(request)
 	if requestBody != nil && !requestBody.Overflow() && requestBody.Len() > 0 {
-		span.SetData("http.request.body", dc.FilterHTTPBody(requestBody.Bytes(), request.Header.Get("Content-Type")))
+		span.SetAttributes(attribute.String("http.request.body", dc.FilterHTTPBody(requestBody.Bytes(), request.Header.Get("Content-Type"))))
 	}
 	if err != nil {
-		span.Status = sentry.SpanStatusInternalError
+		span.SetStatus(sentry.SpanStatusInternalError)
 		return response, err
 	}
 
 	if response != nil {
-		span.Status = sentry.HTTPtoSpanStatus(response.StatusCode)
-		span.SetData("http.response.status_code", response.StatusCode)
+		span.SetStatus(sentry.HTTPtoSpanStatus(response.StatusCode))
+		span.SetAttributes(attribute.Int("http.response.status_code", response.StatusCode))
 		if response.ContentLength >= 0 {
-			span.SetData("http.response.body.size", response.ContentLength)
+			span.SetAttributes(attribute.Int64("http.response.body.size", response.ContentLength))
 		}
 		for key, value := range filterIncomingResponseHeaders(dc, response.Header) {
-			span.SetData("http.response.header."+strings.ToLower(key), value)
+			span.SetAttributes(attribute.String("http.response.header."+strings.ToLower(key), value))
 		}
 	}
 

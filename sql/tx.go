@@ -51,9 +51,9 @@ func (t *sentryTx) finish(err error, status sentry.SpanStatus) {
 		return
 	}
 	if err != nil {
-		span.Status = sentry.SpanStatusInternalError
+		span.SetStatus(sentry.SpanStatusInternalError)
 	} else {
-		span.Status = status
+		span.SetStatus(status)
 	}
 	span.Finish()
 }

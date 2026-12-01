@@ -12,6 +12,7 @@ import (
 	"github.com/gofiber/fiber/v2/utils"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/attribute"
 	"github.com/getsentry/sentry-go/internal/debuglog"
 	"github.com/getsentry/sentry-go/internal/util"
 )
@@ -108,14 +109,14 @@ func (h *handler) handle(ctx *fiber.Ctx) error {
 			fmt.Sprintf("%s %s", r.Method, transactionName),
 			options...,
 		)
-		transaction.SetData("http.request.method", r.Method)
+		transaction.SetAttributes(attribute.String("http.request.method", r.Method))
 		defer func() {
 			// Fiber v2 does not expose whether ctx.Route() originates from a middleware. We keep the
 			// URL-based name (opposite to v3) because middlewares that short-circuits the handler chain can
 			// otherwise replace the ctx.Route(). See https://github.com/getsentry/sentry-go/issues/1361.
 			status := ctx.Response().StatusCode()
-			transaction.Status = sentry.HTTPtoSpanStatus(status)
-			transaction.SetData("http.response.status_code", status)
+			transaction.SetStatus(sentry.HTTPtoSpanStatus(status))
+			transaction.SetAttributes(attribute.Int("http.response.status_code", status))
 			transaction.Finish()
 		}()
 	}
