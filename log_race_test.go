@@ -248,21 +248,19 @@ func testConcurrentLogWithSpanOperations(_ *testing.T) {
 				var localWg sync.WaitGroup
 
 				localWg.Go(func() {
-					span.SetTag("worker_id", fmt.Sprintf("%d", id))
-					span.SetData("iteration", j)
+					span.SetAttributes(attribute.Int("worker_id", id), attribute.Int("iteration", j))
 				})
 
 				localWg.Go(func() {
 					logger.SetAttributes(
-						attribute.String("span_operation", span.Op),
-						attribute.String("trace_id", span.TraceID.String()),
+						attribute.String("trace_id", span.TraceID().String()),
 					)
 				})
 
 				localWg.Go(func() {
 					logger.Info().
 						String("span_context", "active").
-						String("span_id", span.SpanID.String()).
+						String("span_id", span.SpanID().String()).
 						Emitf("Log within span from worker %d", id)
 				})
 

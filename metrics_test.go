@@ -293,8 +293,8 @@ func Test_sentryMeter_TracePropagationWithTransaction(t *testing.T) {
 	txnCtx, txn := StartSpan(ctx, "test-transaction")
 	defer txn.Finish()
 
-	expectedTraceID := txn.TraceID
-	expectedSpanID := txn.SpanID
+	expectedTraceID := txn.TraceID()
+	expectedSpanID := txn.SpanID()
 
 	meter := NewMeter(ctx)
 	meter.WithCtx(txnCtx).Count("test.count", 42)

@@ -558,13 +558,13 @@ func TestSentryCore_ContextFieldPerCall(t *testing.T) {
 	require.Len(t, logs, 2)
 
 	assert.Equal(t, "linked", logs[0].Body)
-	assert.Equal(t, span.TraceID, logs[0].TraceID)
-	assert.Equal(t, span.SpanID, logs[0].SpanID)
+	assert.Equal(t, span.TraceID(), logs[0].TraceID)
+	assert.Equal(t, span.SpanID(), logs[0].SpanID)
 	assert.Equal(t, "value", logs[0].Attributes["key"].AsInterface())
 	assert.NotContains(t, logs[0].Attributes, "_sentry_context")
 
 	assert.Equal(t, "not linked", logs[1].Body)
-	assert.NotEqual(t, span.TraceID, logs[1].TraceID)
+	assert.NotEqual(t, span.TraceID(), logs[1].TraceID)
 }
 
 func TestSentryCore_ContextFieldInLogger(t *testing.T) {
@@ -591,8 +591,8 @@ func TestSentryCore_ContextFieldInLogger(t *testing.T) {
 	keyAttr, found := log.Attributes["key"]
 	assert.True(t, found)
 	assert.Equal(t, "value", keyAttr.AsInterface())
-	assert.Equal(t, span.TraceID, events[0].Logs[0].TraceID)
-	assert.Equal(t, span.SpanID, events[0].Logs[0].SpanID)
+	assert.Equal(t, span.TraceID(), events[0].Logs[0].TraceID)
+	assert.Equal(t, span.SpanID(), events[0].Logs[0].SpanID)
 	require.NoError(t, zap.New(NewSentryCore(ctx, Option{FlushTimeout: testutils.FlushTimeout()})).Sync())
 
 	scopeOnly := sentry.ContextWithScope(context.Background(), sentry.NewScope())

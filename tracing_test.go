@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -106,29 +107,22 @@ func TestStartSpan(t *testing.T) {
 	})
 	op := "test.op"
 	transaction := "Test Transaction"
-	description := "A Description"
 	status := SpanStatusOK
 	parentSpanID := SpanIDFromHex("f00db33f")
 	sampled := SampledTrue
 	startTime := time.Now()
 	endTime := startTime.Add(3 * time.Second)
-	data := map[string]any{
-		"k": "v",
-	}
 	spanCtx, span := StartSpan(ctx, transaction,
 		WithOpName(op),
+		WithStartTime(startTime),
+		WithAttributes(attribute.String("k", "v")),
 		spanOptionFunc(func(s *Span) {
-			s.Description = description
-			s.Status = status
-			s.ParentSpanID = parentSpanID
-			s.Sampled = sampled
-			s.StartTime = startTime
-			s.EndTime = endTime
-			s.Data = data
-			s.SetContext("otel", Context{"k": "v"})
+			s.parentSpanID = parentSpanID
+			s.sampled = sampled
 		}),
 	)
-	span.Finish()
+	span.SetStatus(status)
+	span.End(WithEndTime(endTime))
 
 	if spanCtx != span.Context() {
 		t.Error("StartSpan returned a context other than span.Context()")
@@ -145,31 +139,26 @@ func TestStartSpan(t *testing.T) {
 	want := &Transaction{
 		Name: transaction,
 		Trace: TraceContext{
-			TraceID:      span.TraceID,
-			SpanID:       span.SpanID,
+			TraceID:      span.TraceID(),
+			SpanID:       span.SpanID(),
 			ParentSpanID: parentSpanID,
 			Op:           op,
-			Data:         span.Data,
-			Description:  description,
+			Data:         map[string]any{"k": "v"},
 			Status:       status,
 			Origin:       SpanOriginManual,
 		},
-		Contexts:  map[string]Context{"otel": {"k": "v"}},
 		Tags:      nil,
 		EndTime:   endTime,
 		StartTime: startTime,
 		TransactionInfo: &TransactionInfo{
-			Source: span.Source,
+			Source: span.source,
 		},
 	}
 	opts := cmp.Options{
 		cmpopts.IgnoreFields(Transaction{},
-			"EventID", "Platform",
+			"EventID", "Platform", "Contexts",
 			"Release", "Sdk", "ServerName",
 		),
-		cmpopts.IgnoreMapEntries(func(k string, _ Context) bool {
-			return k != "otel"
-		}),
 		cmpopts.EquateEmpty(),
 	}
 	if diff := cmp.Diff(want, transactions[0], opts); diff != "" {
@@ -177,52 +166,77 @@ func TestStartSpan(t *testing.T) {
 	}
 }
 
-func TestSetTag(t *testing.T) {
-	ctx := NewTestContext(ClientOptions{})
-	_, span := StartSpan(ctx, "Test Span")
-	span.SetTag("key", "value")
-
-	if (span.Tags == nil) || (span.Tags["key"] != "value") {
-		t.Fatalf("Tags mismatch, got %v", span.Tags)
-	}
-}
-
-func TestSetData(t *testing.T) {
-	ctx := NewTestContext(ClientOptions{})
-	_, span := StartSpan(ctx, "Test Span")
-	span.SetData("key", "value")
-	span.SetData("key.nil", nil)
-	span.SetData("key.number", 123)
-	span.SetData("key.bool", true)
-	span.SetData("key.slice", []string{"foo", "bar"})
-	if (span.Data == nil) || (span.Data["key"] != "value") || (span.Data["key.number"] != 123) || (span.Data["key.bool"] != true) || !reflect.DeepEqual(span.Data["key.slice"], []string{"foo", "bar"}) {
-		t.Fatalf("Data mismatch, got %v", span.Data)
-	}
-}
-
 func TestSetAttributes(t *testing.T) {
 	client, transport := newCaptureTestClient(t, ClientOptions{TracesSampleRate: new(1.0)})
-	ctx, root := StartSpan(ContextWithClient(context.Background(), client), "root")
+	ctx, root := StartSpan(ContextWithClient(context.Background(), client), "root", WithAttributes(attribute.Int("n", 1)))
 	_, child := StartSpan(ctx, "child")
 	child.SetAttributes(
 		attribute.String("sentry.op", "db.query"),
 		attribute.String("sentry.origin", "auto.db"),
 		attribute.StringSlice("tables", []string{"users"}),
+		attribute.Float64("not a number", math.NaN()),
 		attribute.Builder{Key: "invalid"},
 		attribute.Builder{Key: "sentry.op"},
 		attribute.Bool("sentry.origin", true),
 	)
-	child.Finish()
-	root.SetAttributes(attribute.Int("n", 1))
+	child.SetName("renamed")
+	child.End()
+	child.SetAttributes(attribute.Bool("after end", true))
+	child.SetName("after end")
+	child.SetStatus(SpanStatusAborted)
 	root.SetAttributes(attribute.Int("n", 2), attribute.String("sentry.segment.name.source", "route"))
-	root.Finish()
+	root.End()
 
 	tx := transport.Transactions()[0]
 	span := tx.Spans[0]
-	got := []any{tx.Trace.Data, tx.TransactionInfo.Source, span.Op, span.Origin, span.Data}
-	want := []any{map[string]any{"n": 2.0}, SourceRoute, "db.query", SpanOrigin("auto.db"), map[string]any{"tables": []any{"users"}}}
+	got := []any{tx.Trace.Data, tx.TransactionInfo.Source, span.Op, span.Origin, span.Data, span.Description, span.Status}
+	want := []any{map[string]any{"n": 2.0}, SourceRoute, "db.query", SpanOrigin("auto.db"), map[string]any{"tables": []any{"users"}}, "renamed", SpanStatusOK}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("sent transaction mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestSamplingContext(t *testing.T) {
+	type key struct{}
+	var got SamplingContext
+	client, _ := newCaptureTestClient(t, ClientOptions{TracesSampler: func(samplingContext SamplingContext) float64 {
+		got = samplingContext
+		return 1
+	}})
+	ctx := context.WithValue(ContextWithClient(context.Background(), client), key{}, "value")
+	StartSpan(ctx, "GET /orders", WithOpName("http.server"), WithAttributes(attribute.String("http.request.method", "GET")))
+
+	if got.Name != "GET /orders" || got.Context.Value(key{}) != "value" {
+		t.Errorf("sampler got the name %q and the context value %v", got.Name, got.Context.Value(key{}))
+	}
+	if SpanFromContext(got.Context) != nil {
+		t.Error("the sampler got the span it decides on")
+	}
+	want := map[string]attribute.Value{
+		"http.request.method":        attribute.StringValue("GET"),
+		"sentry.op":                  attribute.StringValue("http.server"),
+		"sentry.origin":              attribute.StringValue("manual"),
+		"sentry.segment.name.source": attribute.StringValue("custom"),
+	}
+	if diff := cmp.Diff(want, got.Attributes, cmp.AllowUnexported(attribute.Value{})); diff != "" {
+		t.Errorf("sampler attributes mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestNilSpan(t *testing.T) {
+	var span *Span
+	span.SetName("name")
+	span.SetStatus(SpanStatusOK)
+	span.SetAttributes(attribute.Int("n", 1))
+	span.End()
+	if span.TraceID() != zeroTraceID || span.SpanID() != zeroSpanID || span.GetTransaction() != nil {
+		t.Error("a nil span has an identity")
+	}
+	if headers := span.ToSentryTrace() + span.ToTraceparent() + span.ToBaggage(); headers != "" {
+		t.Errorf("a nil span propagates %q", headers)
+	}
+	if span.Context() != context.Background() {
+		t.Error("a nil span has no background context")
 	}
 }
 
@@ -266,21 +280,21 @@ func (c SpanCheck) Check(t *testing.T, span *Span) {
 		t.Errorf("span not in its context")
 	}
 
-	if got := span.TraceID == zeroTraceID; got != c.ZeroTraceID {
+	if got := span.TraceID() == zeroTraceID; got != c.ZeroTraceID {
 		want := "zero"
 		if !c.ZeroTraceID {
 			want = "non-" + want
 		}
-		t.Errorf("got TraceID = %s, want %s", span.TraceID, want)
+		t.Errorf("got TraceID = %s, want %s", span.TraceID(), want)
 	}
-	if got := span.SpanID == zeroSpanID; got != c.ZeroSpanID {
+	if got := span.SpanID() == zeroSpanID; got != c.ZeroSpanID {
 		want := "zero"
 		if !c.ZeroSpanID {
 			want = "non-" + want
 		}
-		t.Errorf("got SpanID = %s, want %s", span.SpanID, want)
+		t.Errorf("got SpanID = %s, want %s", span.SpanID(), want)
 	}
-	if got, want := span.Sampled, c.Sampled; got != want {
+	if got, want := span.sampled, c.Sampled; got != want {
 		t.Errorf("got Sampled = %v, want %v", got, want)
 	}
 
@@ -288,13 +302,13 @@ func (c SpanCheck) Check(t *testing.T, span *Span) {
 		t.Errorf("got %d spans in recorder, want %d", got, want)
 	}
 
-	if span.StartTime.IsZero() {
+	if span.startTime.IsZero() {
 		t.Error("start time not set")
 	}
-	if span.EndTime.IsZero() {
+	if span.endTime.IsZero() {
 		t.Error("end time not set")
 	}
-	if span.EndTime.Before(span.StartTime) {
+	if span.endTime.Before(span.startTime) {
 		t.Error("end time before start time")
 	}
 }
@@ -312,7 +326,7 @@ func TestContinueFromHeaders(t *testing.T) {
 			traceStr:   "",
 			baggageStr: "",
 			wantSpan: &Span{
-				Sampled: 0,
+				sampled: 0,
 				dynamicSamplingContext: DynamicSamplingContext{
 					Frozen:  false,
 					Entries: nil,
@@ -324,7 +338,7 @@ func TestContinueFromHeaders(t *testing.T) {
 			traceStr:   "",
 			baggageStr: "other-vendor-key1=value1;value2, other-vendor-key2=value3",
 			wantSpan: &Span{
-				Sampled: 0,
+				sampled: 0,
 				dynamicSamplingContext: DynamicSamplingContext{
 					Frozen:  false,
 					Entries: nil,
@@ -336,9 +350,9 @@ func TestContinueFromHeaders(t *testing.T) {
 			traceStr:   "bc6d53f15eb88f4320054569b8c553d4-b72fa28504b07285-1",
 			baggageStr: "",
 			wantSpan: &Span{
-				TraceID:      TraceIDFromHex("bc6d53f15eb88f4320054569b8c553d4"),
-				ParentSpanID: SpanIDFromHex("b72fa28504b07285"),
-				Sampled:      1,
+				traceID:      TraceIDFromHex("bc6d53f15eb88f4320054569b8c553d4"),
+				parentSpanID: SpanIDFromHex("b72fa28504b07285"),
+				sampled:      1,
 			},
 		},
 		{
@@ -346,9 +360,9 @@ func TestContinueFromHeaders(t *testing.T) {
 			traceStr:   "bc6d53f15eb88f4320054569b8c553d4-b72fa28504b07285-1",
 			baggageStr: "invalid baggage @@@",
 			wantSpan: &Span{
-				TraceID:      TraceIDFromHex("bc6d53f15eb88f4320054569b8c553d4"),
-				ParentSpanID: SpanIDFromHex("b72fa28504b07285"),
-				Sampled:      1,
+				traceID:      TraceIDFromHex("bc6d53f15eb88f4320054569b8c553d4"),
+				parentSpanID: SpanIDFromHex("b72fa28504b07285"),
+				sampled:      1,
 			},
 		},
 		{
@@ -356,9 +370,9 @@ func TestContinueFromHeaders(t *testing.T) {
 			traceStr:   "bc6d53f15eb88f4320054569b8c553d4-b72fa28504b07285-1",
 			baggageStr: "sentry-trace_id=bc6d53f15eb88f4320054569b8c553d4,sentry-public_key=public,sentry-sample_rate=1",
 			wantSpan: &Span{
-				TraceID:      TraceIDFromHex("bc6d53f15eb88f4320054569b8c553d4"),
-				ParentSpanID: SpanIDFromHex("b72fa28504b07285"),
-				Sampled:      1,
+				traceID:      TraceIDFromHex("bc6d53f15eb88f4320054569b8c553d4"),
+				parentSpanID: SpanIDFromHex("b72fa28504b07285"),
+				sampled:      1,
 				dynamicSamplingContext: DynamicSamplingContext{
 					Frozen: true,
 					Entries: map[string]string{
@@ -375,16 +389,16 @@ func TestContinueFromHeaders(t *testing.T) {
 			traceStr:   "bc6d53f15eb88f4320054569b8c553d4-b72fa28504b07285-1",
 			baggageStr: "sentry-trace_id=11111111111111111111111111111111,sentry-sample_rate=0.25",
 			wantSpan: &Span{
-				TraceID:      TraceIDFromHex("bc6d53f15eb88f4320054569b8c553d4"),
-				ParentSpanID: SpanIDFromHex("b72fa28504b07285"),
-				Sampled:      SampledTrue,
+				traceID:      TraceIDFromHex("bc6d53f15eb88f4320054569b8c553d4"),
+				parentSpanID: SpanIDFromHex("b72fa28504b07285"),
+				sampled:      SampledTrue,
 			},
 		},
 		{
 			name:       "no sentry-trace and baggage with Sentry values => new trace, unfrozen DSC",
 			baggageStr: "sentry-trace_id=d49d9bf66f13450b81f65bc51cf49c03,sentry-public_key=public,sentry-sample_rate=1",
 			wantSpan: &Span{
-				Sampled: 0,
+				sampled: 0,
 				dynamicSamplingContext: DynamicSamplingContext{
 					Frozen:  false,
 					Entries: nil,
@@ -400,15 +414,15 @@ func TestContinueFromHeaders(t *testing.T) {
 			s.ctx, scope = WithScope(context.Background())
 			spanOption := ContinueFromHeaders(tt.traceStr, tt.baggageStr)
 			spanOption.applySpan(s)
-			require.Equal(t, scope.propagationContextSnapshot().TraceID, s.TraceID)
-			if tt.wantSpan.TraceID == zeroTraceID {
-				require.NotEqual(t, zeroTraceID, s.TraceID)
-				tt.wantSpan.TraceID = s.TraceID
+			require.Equal(t, scope.propagationContextSnapshot().TraceID, s.traceID)
+			if tt.wantSpan.traceID == zeroTraceID {
+				require.NotEqual(t, zeroTraceID, s.traceID)
+				tt.wantSpan.traceID = s.traceID
 			}
 
 			if diff := cmp.Diff(tt.wantSpan, s, cmp.Options{
 				cmp.AllowUnexported(Span{}),
-				cmpopts.IgnoreFields(Span{}, "ctx", "mu", "finishOnce"),
+				cmpopts.IgnoreFields(Span{}, "ctx", "mu"),
 			}); diff != "" {
 				t.Fatalf("Expected no difference on spans, got: %s", diff)
 			}
@@ -453,7 +467,7 @@ func TestSample(t *testing.T) {
 	// tracing is disabled
 	ctx = NewTestContext(ClientOptions{})
 	_, span = StartSpan(ctx, "name", WithOpName("op"))
-	if got := span.Sampled; got != SampledUndefined {
+	if got := span.sampled; got != SampledUndefined {
 		t.Fatalf("got %s, want %s", got, SampledUndefined)
 	}
 
@@ -473,7 +487,7 @@ func TestSample(t *testing.T) {
 		},
 	})
 	_, span = StartSpan(ctx, "name", WithOpName("op"))
-	if got := span.Sampled; got != SampledTrue {
+	if got := span.sampled; got != SampledTrue {
 		t.Fatalf("got %s, want %s", got, SampledTrue)
 	}
 
@@ -483,7 +497,7 @@ func TestSample(t *testing.T) {
 	})
 	ctx, _ = StartSpan(ctx, "name", WithOpName("op"))
 	_, childSpan := StartSpan(ctx, "child")
-	if got := childSpan.Sampled; got != SampledTrue {
+	if got := childSpan.sampled; got != SampledTrue {
 		t.Fatalf("got %s, want %s", got, SampledTrue)
 	}
 
@@ -492,7 +506,7 @@ func TestSample(t *testing.T) {
 		TracesSampleRate: new(1.0),
 	})
 	_, span = StartSpan(ctx, "name", WithOpName("op"))
-	if got := span.Sampled; got != SampledTrue {
+	if got := span.sampled; got != SampledTrue {
 		t.Fatalf("got %s, want %s", got, SampledTrue)
 	}
 }
@@ -698,7 +712,7 @@ func TestSampleRatePropagation(t *testing.T) {
 				require.Len(t, events, 2)
 				for _, event := range events {
 					require.Equal(t, want.Entries, event.sdkMetaData.dsc.Entries)
-					require.Equal(t, root.TraceID.String(), event.Contexts[traceContextKey][traceIDContextKey])
+					require.Equal(t, root.TraceID().String(), event.Contexts[traceContextKey][traceIDContextKey])
 				}
 			})
 		}
@@ -718,7 +732,7 @@ func TestSampleRatePropagation(t *testing.T) {
 				client, transport := newCaptureTestClient(t, ClientOptions{})
 				ctx, _ := WithScope(ContextWithClient(context.Background(), client))
 				_, root := StartSpan(ctx, "disabled", ContinueFromHeaders(test.header, ""))
-				require.Equal(t, test.want, root.Sampled)
+				require.Equal(t, test.want, root.sampled)
 				root.Finish()
 				require.Empty(t, transport.Envelopes())
 				require.Nil(t, client.reports.TakeReport())
@@ -732,7 +746,7 @@ func TestSampleRatePropagation(t *testing.T) {
 		ctx, _ := WithScope(ContextWithClient(context.Background(), enabled))
 		rootCtx, _ := StartSpan(ctx, "root")
 		_, child := StartSpan(ContextWithClient(rootCtx, disabled), "child", WithSpanSampled(SampledFalse))
-		require.Equal(t, SampledTrue, child.Sampled)
+		require.Equal(t, SampledTrue, child.sampled)
 	})
 }
 
@@ -804,7 +818,7 @@ func TestDoesNotCrashWithEmptyContext(_ *testing.T) {
 	// with empty context (for example, when Sentry SDK is not initialized)
 	ctx := context.Background()
 	_, tx := StartSpan(ctx, "op")
-	tx.Sampled = SampledTrue
+	tx.sampled = SampledTrue
 	tx.Finish()
 }
 
@@ -842,24 +856,6 @@ func TestGetTransactionWithProperTransactionsSpans(t *testing.T) {
 
 	assertNotEqual(t, transaction, anotherTransaction)
 	assertEqual(t, anotherTransaction.GetTransaction(), anotherTransaction)
-}
-
-func TestSpanSetContextMerges(t *testing.T) {
-	ctx := NewTestContext(ClientOptions{})
-	_, transaction := StartSpan(ctx, "Test Transaction")
-	transaction.SetContext("a", Context{"foo": "bar"})
-	transaction.SetContext("b", Context{"b": 2})
-
-	assertEqual(t, map[string]Context{"a": {"foo": "bar"}, "b": {"b": 2}}, transaction.contexts)
-}
-
-func TestSpanSetContextOverrides(t *testing.T) {
-	ctx := NewTestContext(ClientOptions{})
-	_, transaction := StartSpan(ctx, "Test Transaction")
-	transaction.SetContext("a", Context{"foo": "bar"})
-	transaction.SetContext("a", Context{"foo": 2})
-
-	assertEqual(t, map[string]Context{"a": {"foo": 2}}, transaction.contexts)
 }
 
 // This test checks that there are no concurrent reads/writes to
@@ -1059,7 +1055,7 @@ func TestContextPropagationHeaders(t *testing.T) {
 		require.Equal(t, "00-"+externalTraceID.String()+"-"+externalSpanID.String()+"-00", GetTraceparentW3C(ctx))
 		rootCtx, root := StartSpan(ctx, "native")
 		defer root.Finish()
-		require.Equal(t, root.TraceID.String()+"-"+root.SpanID.String(), GetTraceparent(rootCtx))
+		require.Equal(t, root.TraceID().String()+"-"+root.SpanID().String(), GetTraceparent(rootCtx))
 		require.Equal(t, SampledUndefined, scope.propagationContextSnapshot().Sampled)
 	})
 
@@ -1082,7 +1078,7 @@ func TestContextPropagationHeaders(t *testing.T) {
 			require.NoError(t, err)
 			ctx, _ := WithScope(context.Background())
 			transactionCtx, transaction := StartSpan(ContextWithClient(ctx, client), "transaction")
-			require.Equal(t, test.wantSampled, transaction.Sampled)
+			require.Equal(t, test.wantSampled, transaction.sampled)
 			require.Equal(t, transaction.ToSentryTrace(), GetTraceparent(transactionCtx))
 			require.Equal(t, transaction.ToTraceparent(), GetTraceparentW3C(transactionCtx))
 			require.Contains(t, GetBaggage(transactionCtx), "sentry-release="+test.release)
@@ -1141,12 +1137,12 @@ func TestStrictTraceContinuation(t *testing.T) {
 			transaction.Finish()
 
 			if tt.wantContinued {
-				if transaction.TraceID != incomingTraceID {
-					t.Errorf("expected trace to be continued, got new TraceID %s", transaction.TraceID)
+				if transaction.TraceID() != incomingTraceID {
+					t.Errorf("expected trace to be continued, got new TraceID %s", transaction.TraceID())
 				}
 			} else {
-				if transaction.TraceID == incomingTraceID {
-					t.Errorf("expected new trace, but got continued TraceID %s", transaction.TraceID)
+				if transaction.TraceID() == incomingTraceID {
+					t.Errorf("expected new trace, but got continued TraceID %s", transaction.TraceID())
 				}
 			}
 		})
@@ -1221,13 +1217,13 @@ func TestRootSpanScopeTrace(t *testing.T) {
 			require.NotEmpty(t, CaptureMessage(ctx, "spanless"))
 			root.Finish()
 
-			require.Equal(t, SampledTrue, root.Sampled)
+			require.Equal(t, SampledTrue, root.sampled)
 			if test.propagation == nil {
-				require.NotEqual(t, want.TraceID, root.TraceID)
-				require.Equal(t, zeroSpanID, root.ParentSpanID)
+				require.NotEqual(t, want.TraceID, root.TraceID())
+				require.Equal(t, zeroSpanID, root.parentSpanID)
 			} else {
-				require.Equal(t, want.TraceID, root.TraceID)
-				require.Equal(t, want.ParentSpanID, root.ParentSpanID)
+				require.Equal(t, want.TraceID, root.TraceID())
+				require.Equal(t, want.ParentSpanID, root.parentSpanID)
 				require.Equal(t, want.DynamicSamplingContext.Entries, root.dynamicSamplingContextForPropagation().Entries)
 			}
 			require.Equal(t, want.TraceID.String(), fmt.Sprint(requireSingleEvent(t, transport).Contexts[traceContextKey][traceIDContextKey]))
@@ -1294,8 +1290,8 @@ func TestRootSpansContinuingScopeShareSampling(t *testing.T) {
 	first.Finish()
 	for range 20 {
 		_, root := StartSpan(ctx, "next")
-		require.Equal(t, first.TraceID, root.TraceID)
-		require.Equal(t, first.Sampled, root.Sampled)
+		require.Equal(t, first.TraceID(), root.TraceID())
+		require.Equal(t, first.sampled, root.sampled)
 		require.Equal(t, "0.5", root.dynamicSamplingContextForPropagation().Entries["sample_rate"])
 		root.Finish()
 	}
@@ -1325,12 +1321,12 @@ func TestContinueFromRequestHeaders(t *testing.T) {
 			spanCtx, span := StartSpan(ctx, "request", ContinueFromRequest(r))
 			defer span.Finish()
 			if test.parent {
-				require.Equal(t, parent.TraceID, span.TraceID)
-				require.Equal(t, parent.SpanID, span.ParentSpanID)
+				require.Equal(t, parent.TraceID(), span.TraceID())
+				require.Equal(t, parent.SpanID(), span.parentSpanID)
 				return
 			}
-			require.Equal(t, traceID, span.TraceID)
-			require.Equal(t, parentID, span.ParentSpanID)
+			require.Equal(t, traceID, span.TraceID())
+			require.Equal(t, parentID, span.parentSpanID)
 			baggage := GetBaggage(spanCtx)
 			require.Contains(t, baggage, "sentry-trace_id="+traceID.String())
 			require.Contains(t, baggage, "sentry-public_key=upstream")
@@ -1359,7 +1355,7 @@ func TestSampleRand(t *testing.T) {
 			ctx := NewTestContext(ClientOptions{TracesSampler: func(SamplingContext) float64 { return test.rate }})
 			_, root := StartSpan(ctx, "root", ContinueFromHeaders(test.trace, test.baggage))
 			require.Equal(t, test.want, root.dynamicSamplingContextForPropagation().Entries[sampleRandKey])
-			require.Equal(t, test.sampled, root.Sampled)
+			require.Equal(t, test.sampled, root.sampled)
 		})
 	}
 }
@@ -1367,6 +1363,6 @@ func TestSampleRand(t *testing.T) {
 func TestInvalidSamplerRateIsNotPropagated(t *testing.T) {
 	ctx := NewTestContext(ClientOptions{TracesSampler: func(SamplingContext) float64 { return 1.5 }})
 	_, root := StartSpan(ctx, "root")
-	require.Equal(t, SampledFalse, root.Sampled)
+	require.Equal(t, SampledFalse, root.sampled)
 	require.NotContains(t, root.dynamicSamplingContextForPropagation().Entries, "sample_rate")
 }

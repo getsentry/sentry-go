@@ -40,13 +40,11 @@ func TestEnvelopes(t *testing.T) {
 			sentry.WithTransactionSource(sentry.SourceRoute),
 			sentry.WithSpanOrigin(sentry.SpanOriginStdLib),
 		)
-		root.SetTag("route", "orders")
-		root.SetData("http.response.status_code", 200)
-		root.Status = sentry.SpanStatusOK
+		root.SetAttributes(attribute.Int("http.response.status_code", 200))
+		root.SetStatus(sentry.SpanStatusOK)
 		_, child := sentry.StartSpan(rootCtx, "SELECT 1", sentry.WithOpName("db.query"))
-		child.SetTag("db", "primary")
-		child.SetData("db.system", "postgresql")
-		child.Status = sentry.SpanStatusOK
+		child.SetAttributes(attribute.String("db.system", "postgresql"))
+		child.SetStatus(sentry.SpanStatusOK)
 		child.Finish()
 		event := sentry.NewEvent()
 		event.Level = sentry.LevelError

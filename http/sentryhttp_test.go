@@ -57,12 +57,13 @@ func TestNestedMiddlewarePreservesActiveTransaction(t *testing.T) {
 	}))
 	handler.ServeHTTP(httptest.NewRecorder(), request)
 
-	require.Equal(t, "outer", outer.Name)
-	require.True(t, outer.EndTime.IsZero(), "nested middleware finished the outer transaction")
+	fixture.Flush()
+	require.Empty(t, fixture.Transactions(), "nested middleware finished the outer transaction")
 	child.Finish()
 	outer.Finish()
 	fixture.Flush()
 	require.Len(t, fixture.Transactions(), 1)
+	require.Equal(t, "outer", fixture.Transactions()[0].Name)
 }
 
 func TestIncomingBaggageUsesAllHeaderLines(t *testing.T) {

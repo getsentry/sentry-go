@@ -1,12 +1,21 @@
 package sentry
 
+import (
+	"context"
+
+	"github.com/getsentry/sentry-go/attribute"
+)
+
 // A SamplingContext is passed to a TracesSampler to determine a sampling
 // decision.
-//
-// TODO(tracing): possibly expand SamplingContext to include custom /
-// user-provided data.
 type SamplingContext struct {
-	Span *Span // The current span, always non-nil.
+	// Context is the context the root span is started with.
+	Context context.Context
+	// Name is the name of the root span.
+	Name string
+	// Attributes are the attributes the root span is started with, including
+	// "sentry.op", "sentry.origin" and "sentry.segment.name.source".
+	Attributes map[string]attribute.Value
 	// ParentSampled is the sampling decision of the remote parent span.
 	ParentSampled Sampled
 	// ParentSampleRate is the sample rate used by the parent transaction.

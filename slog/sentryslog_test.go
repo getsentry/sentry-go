@@ -261,8 +261,8 @@ func TestSentryHandlerPreservesConfiguredActiveSpan(t *testing.T) {
 	events := mockTransport.LogBatches()
 	require.Len(t, events, 1)
 	require.Len(t, events[0].Logs, 1)
-	assert.Equal(t, span.TraceID, events[0].Logs[0].TraceID)
-	assert.Equal(t, span.SpanID, events[0].Logs[0].SpanID)
+	assert.Equal(t, span.TraceID(), events[0].Logs[0].TraceID)
+	assert.Equal(t, span.SpanID(), events[0].Logs[0].SpanID)
 }
 
 func TestSentryHandlerWithAttrsAndGroup(t *testing.T) {

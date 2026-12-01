@@ -22,7 +22,7 @@ func TestSentryLogger_ShouldLinkToCorrectSpan(t *testing.T) {
 	ctx1, _ := WithScope(context.Background())
 	span1Ctx, span1 := StartSpan(ctx1, "request-1")
 	ctx1 = span1Ctx
-	traceID1 := span1.TraceID
+	traceID1 := span1.TraceID()
 
 	logger := NewLogger(ctx1)
 
@@ -32,7 +32,7 @@ func TestSentryLogger_ShouldLinkToCorrectSpan(t *testing.T) {
 	ctx2, _ := WithScope(context.Background())
 	span2Ctx, span2 := StartSpan(ctx2, "request-2")
 	ctx2 = span2Ctx
-	traceID2 := span2.TraceID
+	traceID2 := span2.TraceID()
 
 	logger.Info().Emit("Log from request-1 logger during request-2")
 	logger.Info().WithCtx(ctx2).Emit("Explicit override to request-2")
@@ -73,7 +73,7 @@ func TestSentryLogger_ShouldLinkToCorrectSpan(t *testing.T) {
 	if logs[2].traceID != traceID2 {
 		t.Errorf("Log 3: expected TraceID %s (request-2), got %s", traceID2, logs[2].traceID)
 	}
-	for i, want := range []SpanID{span1.SpanID, span1.SpanID, span2.SpanID} {
+	for i, want := range []SpanID{span1.SpanID(), span1.SpanID(), span2.SpanID()} {
 		if logs[i].spanID != want {
 			t.Errorf("Log %d: expected SpanID %s, got %s", i+1, want, logs[i].spanID)
 		}

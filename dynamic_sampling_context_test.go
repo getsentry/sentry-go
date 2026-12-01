@@ -90,7 +90,7 @@ func TestDynamicSamplingContextFromTransaction(t *testing.T) {
 					Environment:      "test",
 				})
 				_, txn := StartSpan(ctx, "name", WithTransactionSource(SourceCustom))
-				txn.TraceID = TraceIDFromHex("d49d9bf66f13450b81f65bc51cf49c03")
+				txn.traceID = TraceIDFromHex("d49d9bf66f13450b81f65bc51cf49c03")
 				return txn
 			}(),
 			want: DynamicSamplingContext{
@@ -116,7 +116,7 @@ func TestDynamicSamplingContextFromTransaction(t *testing.T) {
 					Release:          "1.0.0",
 				})
 				_, txn := StartSpan(ctx, "name", WithTransactionSource(SourceURL))
-				txn.TraceID = TraceIDFromHex("d49d9bf66f13450b81f65bc51cf49c03")
+				txn.traceID = TraceIDFromHex("d49d9bf66f13450b81f65bc51cf49c03")
 				return txn
 			}(),
 			want: DynamicSamplingContext{

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/attribute"
 	sentryhttp "github.com/getsentry/sentry-go/http"
 )
 
@@ -69,7 +70,7 @@ func run() error {
 		// ... or a TracesSampler
 		TracesSampler: sentry.TracesSampler(func(ctx sentry.SamplingContext) float64 {
 			// Don't sample health checks.
-			if ctx.Span.Name == "GET /health" {
+			if ctx.Name == "GET /health" {
 				return 0.0
 			}
 
@@ -105,7 +106,7 @@ func run() error {
 
 		// Set a custom transaction name: use "Home" instead of the
 		// default "/" based on r.URL.Path.
-		sentry.TransactionFromContext(ctx).Name = "Home"
+		sentry.TransactionFromContext(ctx).SetName("Home")
 
 		// The next block of code shows how to instrument concurrent
 		// tasks.
@@ -228,17 +229,11 @@ func NewImage(ctx context.Context, width, height int, seed []byte) image.Image {
 		case <-ctx.Done():
 			// Context canceled, abort image generation.
 
-			// Set a tag on the current span.
-			span.SetTag("canceled", "yes")
-			// Set a tag on the current transaction.
-			//
-			// Note that spans are not designed to be mutated from
-			// concurrent goroutines. If multiple goroutines may try
-			// to mutate a span/transaction, for example to set
-			// tags, use a mutex to synchronize changes, or use a
-			// channel to communicate the desired changes back into
-			// the goroutine where the span was created.
-			sentry.TransactionFromContext(ctx).SetTag("img.canceled", "yes")
+			// Set an attribute on the current span.
+			span.SetAttributes(attribute.Bool("canceled", true))
+			// Set an attribute on the current transaction. Span
+			// methods are safe to call from concurrent goroutines.
+			sentry.TransactionFromContext(ctx).SetAttributes(attribute.Bool("img.canceled", true))
 
 			// Spot the bug: the returned image cannot be encoded as
 			// PNG and will cause an error that will be reported to

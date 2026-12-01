@@ -556,7 +556,7 @@ func TestRequestIsolation(t *testing.T) {
 
 	handler(reused)
 	secondCtx := sentryfasthttp.GetContext(reused)
-	require.NotEqual(t, sentry.SpanFromContext(firstCtx).TraceID, sentry.SpanFromContext(secondCtx).TraceID)
+	require.NotEqual(t, sentry.SpanFromContext(firstCtx).TraceID(), sentry.SpanFromContext(secondCtx).TraceID())
 	require.ErrorIs(t, firstCtx.Err(), context.Canceled)
 	require.NoError(t, secondCtx.Err())
 
@@ -593,7 +593,7 @@ func TestRequestIsolation(t *testing.T) {
 	outer(nestedRequest)
 	require.Equal(t, "preserved", outerCtx.Value(nestedKey{}))
 	require.Equal(t, "preserved", innerCtx.Value(nestedKey{}))
-	require.Equal(t, sentry.SpanFromContext(outerCtx).TraceID, sentry.SpanFromContext(innerCtx).TraceID)
+	require.Equal(t, sentry.SpanFromContext(outerCtx).TraceID(), sentry.SpanFromContext(innerCtx).TraceID())
 	require.NoError(t, outerCtx.Err())
 	require.NoError(t, innerCtx.Err())
 	nestedRequest.ResetUserValues()

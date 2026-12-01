@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/getsentry/sentry-go/attribute"
 )
 
 // This race is between json.Marshal on the scheduler goroutine and user
@@ -57,75 +59,57 @@ func TestTelemetryProcessorRace(_ *testing.T) {
 	wg.Wait()
 }
 
-// The scheduler goroutine encodes a transaction while the application still
-// writes to the spans it started, and a hook can keep the transaction it was given.
-func TestTelemetryProcessorRaceSpans(t *testing.T) {
-	for _, hook := range []bool{false, true} {
-		t.Run(fmt.Sprintf("hook=%v", hook), func(_ *testing.T) {
-			// MockTransport would encode on the calling goroutine.
-			options := ClientOptions{Dsn: testDsn, TracesSampleRate: new(1.0), Transport: &noopTransport{}}
-			var kept *Transaction
-			if hook {
-				options.BeforeSendTransaction = func(tx *Transaction, _ *EventHint) *Transaction {
-					tx.Request = &Request{Headers: map[string]string{"initial": "value"}}
-					kept = tx
-					return tx
+// The scheduler goroutine encodes a transaction while a hook that kept it still
+// writes to it.
+func TestTelemetryProcessorRaceSpans(_ *testing.T) {
+	var kept *Transaction
+	// MockTransport would encode on the calling goroutine.
+	client, _ := NewClient(ClientOptions{
+		Dsn: testDsn, TracesSampleRate: new(1.0), Transport: &noopTransport{},
+		// Without integrations, the hook writes to the maps as the root span built them.
+		Integrations: func([]Integration) []Integration { return nil },
+		BeforeSendTransaction: func(tx *Transaction, _ *EventHint) *Transaction {
+			tx.Request = &Request{Headers: map[string]string{"initial": "value"}}
+			tx.Tags = map[string]string{"initial": "value"}
+			kept = tx
+			return tx
+		},
+	})
+	ctx := ContextWithClient(context.Background(), client)
+
+	const numTransactions = 100
+	const numChildren = 4
+	const numMutations = 500
+
+	var wg sync.WaitGroup
+
+	for i := range numTransactions {
+		rootCtx, root := StartSpan(ctx, fmt.Sprintf("tx %d", i))
+		root.SetAttributes(attribute.String("initial", "value"))
+		for c := range numChildren {
+			_, child := StartSpan(rootCtx, fmt.Sprintf("child %d", c))
+			child.SetAttributes(attribute.StringSlice("nested", []string{"initial"}))
+			child.Finish()
+		}
+		root.Finish()
+		tx := kept
+		runtime.Gosched()
+
+		wg.Go(func() {
+			for j := range numMutations {
+				key := fmt.Sprintf("key-%d", j)
+				for _, sp := range tx.Spans {
+					sp.Data[key] = j
 				}
+				tx.Tags[key] = "value"
+				tx.Contexts[key] = Context{}
+				tx.Request.Headers[key] = "value"
+				tx.Trace.Data[key] = j
 			}
-			client, _ := NewClient(options)
-			ctx := ContextWithClient(context.Background(), client)
-
-			const numTransactions = 100
-			const numChildren = 4
-			const numMutations = 500
-
-			var wg sync.WaitGroup
-
-			for i := range numTransactions {
-				rootCtx, root := StartSpan(ctx, fmt.Sprintf("tx %d", i))
-				root.SetTag("initial", "value")
-				root.SetData("initial", "value")
-				nested := []string{"initial"}
-				children := make([]*Span, 0, numChildren)
-				for c := range numChildren {
-					_, child := StartSpan(rootCtx, fmt.Sprintf("child %d", c))
-					child.SetTag("initial", "value")
-					child.SetData("nested", nested)
-					child.Finish()
-					children = append(children, child)
-				}
-				root.Finish()
-				tx := kept
-				runtime.Gosched()
-
-				wg.Add(1)
-				go func(idx int) {
-					defer wg.Done()
-					for j := range numMutations {
-						key := fmt.Sprintf("key-%d", j)
-						nested[0] = key
-						for _, sp := range children {
-							sp.SetTag(fmt.Sprintf("tag-%d-%d", idx, j), fmt.Sprintf("v-%d", j))
-							sp.SetData(fmt.Sprintf("data-%d-%d", idx, j), j)
-						}
-						if !hook {
-							continue
-						}
-						for _, sp := range tx.Spans {
-							sp.Tags[key] = "value"
-							sp.Data[key] = j
-						}
-						tx.Tags[key] = "value"
-						tx.Contexts[key] = Context{}
-						tx.Request.Headers[key] = "value"
-						tx.Trace.Data[key] = j
-					}
-				}(i)
-			}
-
-			// Close before waiting, so that encoding is not ordered after the mutations.
-			client.Close()
-			wg.Wait()
 		})
 	}
+
+	// Close before waiting, so that encoding is not ordered after the mutations.
+	client.Close()
+	wg.Wait()
 }

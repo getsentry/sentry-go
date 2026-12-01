@@ -18,11 +18,11 @@ func TestStartSpan_NoParentReturnsNil(t *testing.T) {
 	assert.Nil(t, span, "startSpan without parent must return nil")
 }
 
+var tracing = sentrytest.WithClientOptions(sentry.ClientOptions{TracesSampleRate: new(1.0)})
+
 func TestStartSpan_SpanData(t *testing.T) {
 	sentrytest.Run(t, func(t *testing.T, f *sentrytest.Fixture) {
-		ctx := f.NewContext(context.Background())
-		ctx, parent := sentry.StartSpan(ctx, "root")
-		t.Cleanup(parent.Finish)
+		ctx, root := sentry.StartSpan(f.NewContext(context.Background()), "root")
 
 		cfg := &config{
 			system:        SystemPostgreSQL,
@@ -33,45 +33,46 @@ func TestStartSpan_SpanData(t *testing.T) {
 			socketAddress: "10.0.0.1",
 			socketPort:    5433,
 		}
-		span := startQuerySpan(ctx, nil, cfg, opQuery, "SELECT 1")
-		require.NotNil(t, span)
+		finishSpan(startQuerySpan(ctx, nil, cfg, opQuery, "SELECT 1"), nil)
+		root.Finish()
+		f.Flush()
 
+		span := f.Transactions()[0].Spans[0]
 		assert.Equal(t, "SELECT ?", span.Description)
-		assert.Equal(t, "SELECT ?", span.Data["db.query.text"])
-		assert.Equal(t, "postgresql", span.Data["db.system.name"])
-		assert.Equal(t, "pgx", span.Data["db.driver.name"])
-		assert.Equal(t, "appdb", span.Data["db.namespace"])
-		assert.Equal(t, "db.example.com", span.Data["server.address"])
-		assert.Equal(t, 5432, span.Data["server.port"])
-		assert.Equal(t, "10.0.0.1", span.Data["server.socket.address"])
-		assert.Equal(t, 5433, span.Data["server.socket.port"])
-		// db.user is absent — user info is not collected.
-		assert.Nil(t, span.Data["db.user"])
-	})
+		// db.user is absent: user info is not collected.
+		assert.Equal(t, map[string]any{
+			"db.query.text":         "SELECT ?",
+			"db.system.name":        "postgresql",
+			"db.driver.name":        "pgx",
+			"db.namespace":          "appdb",
+			"server.address":        "db.example.com",
+			"server.port":           5432.0,
+			"server.socket.address": "10.0.0.1",
+			"server.socket.port":    5433.0,
+		}, span.Data)
+	}, tracing)
 }
 
 func TestFinishSpan_StatusMapping(t *testing.T) {
 	sentrytest.Run(t, func(t *testing.T, f *sentrytest.Fixture) {
-		ctx := f.NewContext(context.Background())
-		ctx, parent := sentry.StartSpan(ctx, "root")
-		t.Cleanup(parent.Finish)
+		ctx, root := sentry.StartSpan(f.NewContext(context.Background()), "root")
 
 		okSpan := startQuerySpan(ctx, nil, &config{system: SystemPostgreSQL}, opQuery, "SELECT 1")
 		require.NotNil(t, okSpan, "startSpan must return a span when a parent is present")
 		finishSpan(okSpan, nil)
-		assert.Equal(t, sentry.SpanStatusOK, okSpan.Status)
+		finishSpan(startQuerySpan(ctx, nil, &config{system: SystemPostgreSQL}, opExec, "INSERT INTO t VALUES (1)"), errors.New("boom"))
+		root.Finish()
+		f.Flush()
 
-		errSpan := startQuerySpan(ctx, nil, &config{system: SystemPostgreSQL}, opExec, "INSERT INTO t VALUES (1)")
-		finishSpan(errSpan, errors.New("boom"))
-		assert.Equal(t, sentry.SpanStatusInternalError, errSpan.Status)
-	})
+		spans := f.Transactions()[0].Spans
+		assert.Equal(t, sentry.SpanStatusOK, spans[0].Status)
+		assert.Equal(t, sentry.SpanStatusInternalError, spans[1].Status)
+	}, tracing)
 }
 
 func TestStartQuerySpan_UsesTransactionParent(t *testing.T) {
 	sentrytest.Run(t, func(t *testing.T, f *sentrytest.Fixture) {
-		ctx := f.NewContext(context.Background())
-		ctx, parent := sentry.StartSpan(ctx, "root")
-		t.Cleanup(parent.Finish)
+		ctx, root := sentry.StartSpan(f.NewContext(context.Background()), "root")
 
 		cfg := &config{system: SystemPostgreSQL}
 		conn := &sentryConn{cfg: cfg}
@@ -79,11 +80,15 @@ func TestStartQuerySpan_UsesTransactionParent(t *testing.T) {
 		require.NotNil(t, txSpan)
 		conn.activeTx = newTx(nil, txSpan)
 
-		querySpan := startQuerySpan(context.Background(), conn, cfg, opQuery, "SELECT 42")
-		require.NotNil(t, querySpan)
-		assert.Equal(t, txSpan.SpanID, querySpan.ParentSpanID)
+		finishSpan(startQuerySpan(context.Background(), conn, cfg, opQuery, "SELECT 42"), nil)
+		root.Finish()
+		f.Flush()
+
+		// The transaction span is still open, so the query is the only child sent.
+		querySpan := f.Transactions()[0].Spans[0]
+		assert.Equal(t, txSpan.SpanID(), querySpan.ParentSpanID)
 		assert.Equal(t, "SELECT ?", querySpan.Description)
-	})
+	}, tracing)
 }
 
 type testConn struct{}
@@ -111,9 +116,7 @@ func TestBeginClearsActiveTxSpan(t *testing.T) {
 
 func TestSentryTxFinishClearsConnSpan(t *testing.T) {
 	sentrytest.Run(t, func(t *testing.T, f *sentrytest.Fixture) {
-		ctx := f.NewContext(context.Background())
-		ctx, parent := sentry.StartSpan(ctx, "root")
-		t.Cleanup(parent.Finish)
+		ctx, root := sentry.StartSpan(f.NewContext(context.Background()), "root")
 
 		cfg := &config{system: SystemPostgreSQL}
 		conn := &sentryConn{cfg: cfg}
@@ -122,9 +125,11 @@ func TestSentryTxFinishClearsConnSpan(t *testing.T) {
 
 		tx := newTx(nil, span)
 		conn.activeTx = tx
-		tx.finish(nil, sentry.SpanStatusOK)
+		tx.finish(nil, sentry.SpanStatusAborted)
 
 		assert.Nil(t, conn.txSpanOrNil())
-		assert.Equal(t, sentry.SpanStatusOK, span.Status)
-	})
+		root.Finish()
+		f.Flush()
+		assert.Equal(t, sentry.SpanStatusAborted, f.Transactions()[0].Spans[0].Status)
+	}, tracing)
 }

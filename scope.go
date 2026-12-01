@@ -606,7 +606,7 @@ func (scope *Scope) copyToTransaction(tx *Transaction) scopeData {
 // matchingDSC keeps sampling metadata from the selected trace only.
 func matchingDSC(traceID string, propagation PropagationContext, roots ...*Span) DynamicSamplingContext {
 	for _, root := range roots {
-		if root != nil && strings.EqualFold(traceID, root.TraceID.String()) {
+		if root != nil && strings.EqualFold(traceID, root.traceID.String()) {
 			dsc := root.dynamicSamplingContextForPropagation()
 			if dsc.HasEntries() || dsc.IsFrozen() {
 				return dsc
@@ -776,7 +776,7 @@ func activeTraceFromContexts(client *Client, ctxs ...context.Context) activeTrac
 		}
 		if traceID, spanID, sampled, ok := client.externalTraceContextFromContext(ctx); ok && traceID != zeroTraceID && spanID != zeroSpanID {
 			trace := activeTrace{traceID: traceID, spanID: spanID, sampled: sampled}
-			if span := SpanFromContext(ctx); span != nil && span.TraceID == traceID && span.SpanID == spanID {
+			if span := SpanFromContext(ctx); span != nil && span.traceID == traceID && span.spanID == spanID {
 				trace.span = span
 			}
 			return trace
@@ -791,7 +791,7 @@ func activeTraceFromContexts(client *Client, ctxs ...context.Context) activeTrac
 func activeTraceFromSpan(span *Span) activeTrace {
 	span.mu.RLock()
 	defer span.mu.RUnlock()
-	return activeTrace{traceID: span.TraceID, spanID: span.SpanID, span: span, sampled: span.Sampled}
+	return activeTrace{traceID: span.traceID, spanID: span.spanID, span: span, sampled: span.sampled}
 }
 
 // withScope supplies the scope fallback without changing an active trace selection.

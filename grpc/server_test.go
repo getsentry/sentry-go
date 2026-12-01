@@ -112,8 +112,7 @@ func TestUnaryServerInterceptor_ContinuesIncomingTrace(t *testing.T) {
 	}, func(ctx context.Context, _ any) (any, error) {
 		span := sentry.SpanFromContext(ctx)
 		require.NotNil(t, span)
-		assert.Equal(t, traceID, span.TraceID.String())
-		assert.Equal(t, parentSpanID, span.ParentSpanID.String())
+		assert.Equal(t, traceID, span.TraceID().String())
 		assert.Contains(t, span.ToBaggage(), "sentry-release=1.0")
 		assert.Contains(t, span.ToBaggage(), "sentry-trace_id="+traceID)
 		return struct{}{}, nil
@@ -124,6 +123,7 @@ func TestUnaryServerInterceptor_ContinuesIncomingTrace(t *testing.T) {
 	transactions := transport.Transactions()
 	require.Len(t, transactions, 1)
 	assert.Equal(t, traceID, transactions[0].Trace.TraceID.String())
+	assert.Equal(t, parentSpanID, transactions[0].Trace.ParentSpanID.String())
 	t.Run("reuses an active child without finishing its root", func(t *testing.T) {
 		f := sentrytest.NewFixture(t, sentrytest.WithClientOptions(sentry.ClientOptions{TracesSampleRate: new(1.0)}))
 		outerCtx, outer := sentry.StartSpan(f.NewContext(context.Background()), "gateway")
@@ -137,12 +137,13 @@ func TestUnaryServerInterceptor_ContinuesIncomingTrace(t *testing.T) {
 			return struct{}{}, nil
 		})
 		require.NoError(t, err)
-		require.Equal(t, "gateway", outer.Name)
-		require.True(t, outer.EndTime.IsZero(), "interceptor finished a borrowed transaction")
+		f.Flush()
+		require.Empty(t, f.Transactions(), "interceptor finished a borrowed transaction")
 		child.Finish()
 		outer.Finish()
 		f.Flush()
 		require.Len(t, f.Transactions(), 1)
+		require.Equal(t, "gateway", f.Transactions()[0].Name)
 	})
 }
 

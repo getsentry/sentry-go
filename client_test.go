@@ -18,6 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/getsentry/sentry-go/attribute"
 	"github.com/getsentry/sentry-go/internal/debuglog"
 	"github.com/getsentry/sentry-go/internal/ratelimit"
 	"github.com/getsentry/sentry-go/internal/testutils"
@@ -338,15 +339,15 @@ func TestCaptureMessagePreservesActiveSpanTraceContext(t *testing.T) {
 				ctx = ContextWithScope(ctx, NewScope())
 			}
 			transactionCtx, transaction := StartSpan(ctx, "request", WithOpName("http.server"))
-			transaction.SetData("http.request.method", http.MethodGet)
+			transaction.SetAttributes(attribute.String("http.request.method", http.MethodGet))
 			capture := CaptureMessage
 			if test.directClient {
 				capture = client.CaptureMessage
 			}
 			require.NotEmpty(t, capture(transactionCtx, "message"))
 			require.Equal(t, Context{
-				traceIDContextKey: transaction.TraceID.String(),
-				spanIDContextKey:  transaction.SpanID.String(),
+				traceIDContextKey: transaction.TraceID().String(),
+				spanIDContextKey:  transaction.SpanID().String(),
 				"op":              "http.server",
 				"status":          "ok",
 				"data":            map[string]any{"http.request.method": http.MethodGet},
@@ -1049,8 +1050,8 @@ func TestBeforeSendTransactionIsCalled(t *testing.T) {
 	sent := transport.Transactions()[0]
 	assertEqual(t, sent.Name, "Bar")
 	// Make sure it's the same span
-	assertEqual(t, sent.Trace.SpanID, transaction.SpanID)
-	assertEqual(t, transport.Envelopes()[0].Header.Trace["trace_id"], transaction.TraceID.String())
+	assertEqual(t, sent.Trace.SpanID, transaction.SpanID())
+	assertEqual(t, transport.Envelopes()[0].Header.Trace["trace_id"], transaction.TraceID().String())
 }
 
 func TestIgnoreErrors(t *testing.T) {
@@ -1293,7 +1294,11 @@ func TestTraceIgnoreStatusCodes(t *testing.T) {
 				baggage = transaction.ToBaggage()
 			}
 			// Simulate HTTP response data like the integrations do
-			transaction.SetData("http.response.status_code", tt.statusCode)
+			statusCode := attribute.String("http.response.status_code", fmt.Sprint(tt.statusCode))
+			if code, ok := tt.statusCode.(int); ok {
+				statusCode = attribute.Int("http.response.status_code", code)
+			}
+			transaction.SetAttributes(statusCode)
 			transaction.Finish()
 			if !firstExportAfterFinish {
 				assertBaggageStringsEqual(t, baggage, transaction.ToBaggage())
@@ -1308,7 +1313,7 @@ func TestTraceIgnoreStatusCodes(t *testing.T) {
 				}
 			}
 			if firstExportAfterFinish {
-				require.Equal(t, SampledFalse, transaction.Sampled)
+				require.Equal(t, SampledFalse, transaction.sampled)
 				require.NotEmpty(t, CaptureMessage(transactionCtx, "after finish"))
 				dsc, err := DynamicSamplingContextFromHeader([]byte(GetBaggage(transactionCtx)))
 				require.NoError(t, err)

@@ -103,10 +103,10 @@ func dynamicSamplingContextFromTransaction(span *Span, client *Client) DynamicSa
 
 	entries := make(map[string]string)
 
-	if traceID := span.TraceID.String(); traceID != "" {
+	if traceID := span.traceID.String(); traceID != "" {
 		entries[traceIDContextKey] = traceID
 	}
-	entries[sampleRandKey] = formatSampleRand(deriveSampleRand(span.TraceID, 0, sampleRandScale))
+	entries[sampleRandKey] = formatSampleRand(deriveSampleRand(span.traceID, 0, sampleRandScale))
 	if client.options.tracingEnabled() && span.sampleRate >= 0 && span.sampleRate <= 1 {
 		entries["sample_rate"] = strconv.FormatFloat(span.sampleRate, 'f', -1, 64)
 	}
@@ -127,14 +127,14 @@ func dynamicSamplingContextFromTransaction(span *Span, client *Client) DynamicSa
 	}
 
 	// Only include the transaction name if it's of good quality (not empty and not SourceURL)
-	if client.options.tracingEnabled() && span.Source != "" && span.Source != SourceURL {
+	if client.options.tracingEnabled() && span.source != "" && span.source != SourceURL {
 		if span.IsTransaction() {
-			entries["transaction"] = span.Name
+			entries["transaction"] = span.name
 		}
 	}
 
 	if client.options.tracingEnabled() {
-		entries["sampled"] = strconv.FormatBool(span.Sampled.Bool())
+		entries["sampled"] = strconv.FormatBool(span.sampled.Bool())
 	}
 
 	return DynamicSamplingContext{Entries: entries, Frozen: true}

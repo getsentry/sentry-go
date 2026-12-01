@@ -97,6 +97,22 @@ defer span.Finish()
 sentry.CaptureError(ctx, err)
 ```
 
+A span no longer has exported fields. Set its name, status and attributes through
+methods, which are safe to call from any goroutine and do nothing on a nil span, so
+the result of `SpanFromContext` needs no nil check. Attributes replace `SetData` and
+`SetTag`; their values are strings, numbers, booleans, or slices of those:
+
+```go
+ctx, span := sentry.StartSpan(ctx, "SELECT users",
+	sentry.WithOpName("db.query"),
+	sentry.WithAttributes(attribute.String("db.system.name", "postgresql")))
+span.SetAttributes(attribute.Int("db.rows", 3))
+span.SetStatus(sentry.SpanStatusInternalError)
+span.End()
+```
+
+Once a span has ended, later writes to it are ignored.
+
 The integrations continue incoming traces for you. Without an integration, start the
 transaction with `ContinueFromRequest(r)`, or with `ContinueFromHeaders(trace, baggage)`.
 
@@ -180,14 +196,14 @@ type Transport interface {
 | `Recover()` and `RecoverWithContext(ctx)` | `defer sentry.Recover(ctx, nil)` |
 | `EventModifier`, `client.EventFromMessage`, `EventFromException`, `EventFromCheckIn` | Capture methods, scope setters, and `BeforeSend` or event processors |
 | `Event.CheckIn` and `Event.MonitorConfig` | Removed; a check-in is no longer an event. Event processors don't receive check-ins and scope attachments aren't sent with them |
-| `Event.MarshalJSON` and `Span.MarshalJSON` | Removed; `json.Marshal` encodes both by their field tags |
+| `Event.MarshalJSON` and `Span.MarshalJSON` | Removed; `json.Marshal` encodes an event by its field tags. A span has no exported fields to encode |
 | `ToEnvelope`, `ToEnvelopeItem`, `GetCategory`, `GetEventID`, `GetSdkInfo`, `GetDynamicSamplingContext`, `MakeSerializationSafe`, and `DiscardCounts` on `Event` | Removed; they were SDK internals |
 | Reading `Event.Modules` in `BeforeSend` or an event processor | Modules are added after the callbacks run; set `Event.Modules` to send your own |
 | `AddGlobalEventProcessor(processor)` | `GlobalScope().AddEventProcessor(processor)` |
 | `EventHint.EventID` | Removed. The SDK never read it, so setting it had no effect; set `Event.EventID` to choose an ID |
 | `NewFrame`, `ExtractStacktrace`, `Mechanism.SetUnhandled`, `Scope.ApplyToEvent`, `SDKMetaData` | Removed. They were steps of the SDK's own capture path that nothing outside the package called. Use `NewStacktrace()`, `Event.SetException`, and the `Mechanism.Handled` field |
 | `*BreadcrumbHint` in `BeforeBreadcrumb` | `BreadcrumbHint` by value, as it is already a map |
-| A `func(*Span)` passed as a `SpanOption` | `SpanOption` is sealed; use the `With...` and `ContinueFrom...` constructors and set other span fields after `StartSpan` |
+| A `func(*Span)` passed as a `SpanOption` | `SpanOption` is sealed; use the `With...` and `ContinueFrom...` constructors, and the span's setters after `StartSpan` |
 | `hint.Context.Value(sentry.RequestContextKey)` in `BeforeSend` or `BeforeSendTransaction` | `hint.Request`, set on every capture whose scope has a request. For FastHTTP and Fiber it is the converted `*http.Request` |
 | `Capture*` and `Recover` returning `*EventID` | They return `EventID`; it is empty when nothing was captured |
 | `EventHint.OriginalException` and `EventHint.RecoveredException` | `EventHint.OriginalError` and `EventHint.RecoveredPanic`, to match `CaptureError`. A struct field cannot be aliased, so there are no deprecated names |
@@ -231,13 +247,27 @@ type Transport interface {
 | `hub.GetBaggage()` | `GetBaggage(ctx)` |
 | `BeforeSendTransaction func(*Event, *EventHint) *Event` | `BeforeSendTransaction func(*Transaction, *EventHint) *Transaction` |
 | `Event.Type`, `Event.StartTime`, `Event.Spans`, and `Event.TransactionInfo` | Removed; use `Transaction`, whose root span is `Transaction.Trace` instead of `Contexts["trace"]` |
-| `[]*Span` child spans in `BeforeSendTransaction` | `Transaction.Spans` is `[]*TransactionSpan`: plain copies of the payload fields, without the `Span` methods; `Tags` and `Data` can be nil |
+| `[]*Span` child spans in `BeforeSendTransaction` | `Transaction.Spans` is `[]*TransactionSpan`: plain copies of the payload fields, without the `Span` methods; `Data` can be nil |
 | `CaptureEvent` with a transaction event | Removed; finish a root span to send a transaction |
 | Event processors receiving transactions | Event processors only receive error events; use `BeforeSendTransaction` |
 | `IgnoreTransactions` matching error events by `Event.Transaction` | `IgnoreTransactions` only drops transactions |
 | Level, fingerprint, modules, breadcrumbs, and scope attachments on transactions | No longer sent |
 | `TracesSampler.Sample(ctx)` | Call the sampler. |
 | `SamplingContext.Parent` | Use `ParentSampled` and `ParentSampleRate` for the upstream decision |
+| `SamplingContext.Span` | `SamplingContext.Name`, `Attributes` (the operation is `Attributes["sentry.op"]`) and `Context`, the context the root span is started with |
+| `span.TraceID`, `span.SpanID` | `span.TraceID()`, `span.SpanID()` |
+| `span.Name = name`, or `span.Description = name` on a child | `span.SetName(name)` |
+| `span.Status = status` | `span.SetStatus(status)` |
+| `span.SetData(key, value)`, `span.Data[key] = value` | `span.SetAttributes(attribute.String(key, value))`, or the constructor for the value's type. Nested values are not supported; an integer reaches `BeforeSendTransaction` as an `int` |
+| `span.SetTag(key, value)`, `span.Tags` | `span.SetAttributes(attribute.String(key, value))`. Spans are sent without tags, and `TransactionSpan` has no `Tags`. Use `scope.SetTag` for the tags of a transaction |
+| `span.SetContext(key, value)` | `scope.SetContext(key, value)` |
+| `span.Op`, `span.Origin`, `span.Source` | `WithOpName`, `WithSpanOrigin` and `WithTransactionSource` when starting the span. Later, set the attribute `sentry.op`, `sentry.origin` or `sentry.segment.name.source` |
+| `span.StartTime = t` | `StartSpan(ctx, name, WithStartTime(t))` |
+| `span.EndTime = t` before `span.Finish()` | `span.End(WithEndTime(t))`. `Finish()` is the same as `End()` |
+| `span.Sampled = sampled` | `WithSpanSampled(sampled)` when starting the span |
+| Reading other fields of a span | Removed. `BeforeSendTransaction` receives them on the `Transaction` and its `Spans` |
+| A description on a root span, apart from its name | Removed; a span has one name |
+| Writing to a span after it finished | Ignored |
 | `DynamicSamplingContextFromTransaction`, `DynamicSamplingContextFromScope` | Removed. Read the propagated values with `span.ToBaggage()` or `GetBaggage(ctx)` |
 | `MergeBaggage` | Removed; it was an SDK internal |
 | A trace continued from `sentry-trace` without `baggage` propagated no baggage and sent no `trace` envelope header | The SDK builds the sampling context of that trace itself, as it does for a trace it starts |

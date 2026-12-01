@@ -79,14 +79,10 @@
             "description": "SELECT 1",
             "op": "db.query",
             "origin": "manual",
-            "status": "ok",
-            "tags": {
-              "db": "primary"
-            }
+            "status": "ok"
           }
         ],
         "tags": {
-          "route": "orders",
           "tag": "value"
         },
         "transaction": "GET /orders/:id",

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/attribute"
 	sentryhttp "github.com/getsentry/sentry-go/http"
 )
 
@@ -57,40 +58,40 @@ func homeHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if span := sentry.SpanFromContext(r.Context()); span != nil {
-		span.SetTag("endpoint", "home")
-		span.SetData("custom_data", "This is the home page")
-	}
+	sentry.SpanFromContext(r.Context()).SetAttributes(
+		attribute.String("endpoint", "home"),
+		attribute.String("custom_data", "This is the home page"),
+	)
 
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprintf(w, "Welcome to the home page! This 200 response will be traced.\n")
 }
 
 func usersHandler(w http.ResponseWriter, r *http.Request) {
-	if span := sentry.SpanFromContext(r.Context()); span != nil {
-		span.SetTag("endpoint", "users")
-		span.SetData("user_id", r.URL.Path[7:])
-	}
+	sentry.SpanFromContext(r.Context()).SetAttributes(
+		attribute.String("endpoint", "users"),
+		attribute.String("user_id", r.URL.Path[7:]),
+	)
 
 	w.WriteHeader(http.StatusOK)
 	fmt.Fprintf(w, "User profile page. This 200 response will be traced.\n")
 }
 
 func forbiddenHandler(w http.ResponseWriter, r *http.Request) {
-	if span := sentry.SpanFromContext(r.Context()); span != nil {
-		span.SetTag("endpoint", "forbidden")
-		span.SetData("reason", "Access denied")
-	}
+	sentry.SpanFromContext(r.Context()).SetAttributes(
+		attribute.String("endpoint", "forbidden"),
+		attribute.String("reason", "Access denied"),
+	)
 
 	w.WriteHeader(http.StatusForbidden)
 	fmt.Fprintf(w, "Access forbidden. This 403 response will be traced.\n")
 }
 
 func errorHandler(w http.ResponseWriter, r *http.Request) {
-	if span := sentry.SpanFromContext(r.Context()); span != nil {
-		span.SetTag("endpoint", "error")
-		span.SetData("error_type", "simulated_server_error")
-	}
+	sentry.SpanFromContext(r.Context()).SetAttributes(
+		attribute.String("endpoint", "error"),
+		attribute.String("error_type", "simulated_server_error"),
+	)
 
 	w.WriteHeader(http.StatusInternalServerError)
 	fmt.Fprintf(w, "Internal server error. This 500 response will NOT be traced (in range 500-599).\n")

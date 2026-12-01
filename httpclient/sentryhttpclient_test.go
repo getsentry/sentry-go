@@ -809,10 +809,6 @@ func TestRoundTripDoesNotMutateCallerRequest(t *testing.T) {
 					for _, header := range []string{sentry.SentryTraceHeader, sentry.SentryBaggageHeader, sentry.TraceparentHeader} {
 						assert.Len(t, roundTripRequest.Header.Values(header), test.wantHeaderCount, "round trip %d header %s", i, header)
 					}
-					child := sentry.SpanFromContext(roundTripRequest.Context())
-					require.NotNil(t, child)
-					assert.Equal(t, "http.client", child.Op)
-					assert.Equal(t, transaction.SpanID, child.ParentSpanID)
 					assert.Equal(t, "request value", roundTripRequest.Context().Value(requestContextKey{}))
 				}
 				cancel()
@@ -830,6 +826,7 @@ func TestRoundTripDoesNotMutateCallerRequest(t *testing.T) {
 				require.Len(t, transactions[0].Spans, 3)
 				for _, span := range transactions[0].Spans {
 					assert.Equal(t, "http.client", span.Op)
+					assert.Equal(t, transaction.SpanID(), span.ParentSpanID)
 				}
 			}, sentrytest.WithClientOptions(sentry.ClientOptions{
 				TracesSampleRate:        new(1.0),
@@ -1132,7 +1129,7 @@ func TestTracePropagationTargets(t *testing.T) {
 						span := transactions[0].Spans[0]
 						assert.Equal(t, "http.client", span.Op)
 						assert.Equal(t, "GET https://example.com/foo", span.Description)
-						assert.Equal(t, transaction.SpanID, span.ParentSpanID)
+						assert.Equal(t, transaction.SpanID(), span.ParentSpanID)
 						assert.Equal(t, sentry.SpanStatusOK, span.Status)
 						assert.Equal(t, float64(http.StatusOK), span.Data["http.response.status_code"])
 						assert.False(t, span.EndTime.IsZero())

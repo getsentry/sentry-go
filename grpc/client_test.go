@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/attribute"
 	sentrygrpc "github.com/getsentry/sentry-go/grpc"
 	"github.com/getsentry/sentry-go/internal/sentrytest"
 	"github.com/getsentry/sentry-go/internal/testutils"
@@ -67,16 +68,24 @@ func initMockTransport(t *testing.T) *sentry.MockTransport {
 
 func spanStatusCode(t *testing.T, transport *sentry.MockTransport) int {
 	t.Helper()
+	return int(rpcSpanData(t, transport)["rpc.grpc.status_code"].(float64))
+}
+
+func rpcSpanData(t *testing.T, transport *sentry.MockTransport) map[string]any {
+	t.Helper()
 	transactions := transport.Transactions()
 	require.Len(t, transactions, 1)
 	for _, span := range transactions[0].Spans {
 		if span.Op == "rpc.client" {
-			return int(span.Data["rpc.grpc.status_code"].(float64))
+			return span.Data
 		}
 	}
 	t.Fatal("missing rpc.client span")
-	return 0
+	return nil
 }
+
+// mark sets an attribute that the span only keeps if it has not ended yet.
+func mark(span *sentry.Span, key string) { span.SetAttributes(attribute.Bool(key, true)) }
 
 func startClientTransaction(base context.Context) (context.Context, *sentry.Span) {
 	transactionCtx, transaction := sentry.StartSpan(base, "test client transaction")
@@ -381,12 +390,13 @@ func TestStreamClientInterceptor_CloseSendWaitsForRecvMsg(t *testing.T) {
 	require.NotNil(t, stream)
 	require.NotNil(t, rpcSpan)
 	require.NoError(t, stream.CloseSend())
-	assert.True(t, rpcSpan.EndTime.IsZero(), "CloseSend must leave the RPC span unfinished")
+	mark(rpcSpan, "after CloseSend")
 
 	require.NoError(t, stream.RecvMsg(nil))
 	transaction.Finish()
 	testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
 	assert.Equal(t, int(codes.OK), spanStatusCode(t, transport))
+	assert.Contains(t, rpcSpanData(t, transport), "after CloseSend", "CloseSend must leave the RPC span unfinished")
 }
 
 func TestStreamClientInterceptor_SendMsgEOFWaitsForRecvMsgStatus(t *testing.T) {
@@ -407,7 +417,7 @@ func TestStreamClientInterceptor_SendMsgEOFWaitsForRecvMsgStatus(t *testing.T) {
 	require.NotNil(t, stream)
 	require.NotNil(t, rpcSpan)
 	assert.ErrorIs(t, stream.SendMsg(nil), io.EOF)
-	assert.True(t, rpcSpan.EndTime.IsZero(), "SendMsg EOF must leave the RPC span unfinished")
+	mark(rpcSpan, "after SendMsg")
 
 	err = stream.RecvMsg(nil)
 	require.Error(t, err)
@@ -416,6 +426,7 @@ func TestStreamClientInterceptor_SendMsgEOFWaitsForRecvMsgStatus(t *testing.T) {
 	transaction.Finish()
 	testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
 	assert.Equal(t, int(codes.Unavailable), spanStatusCode(t, transport))
+	assert.Contains(t, rpcSpanData(t, transport), "after SendMsg", "SendMsg EOF must leave the RPC span unfinished")
 }
 
 func TestStreamClientInterceptor_FinishesOnContextCancellation(t *testing.T) {
@@ -433,14 +444,17 @@ func TestStreamClientInterceptor_FinishesOnContextCancellation(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, stream)
 		require.NotNil(t, rpcSpan)
-		require.True(t, rpcSpan.EndTime.IsZero())
+		mark(rpcSpan, "before cancel")
 
 		cancel()
 		synctest.Wait()
-		require.False(t, rpcSpan.EndTime.IsZero(), "cancellation must finish the RPC span without another stream operation")
+		mark(rpcSpan, "after cancel")
 		transaction.Finish()
 		fixture.Flush()
 		assert.Equal(t, int(codes.Canceled), spanStatusCode(t, fixture.Transport))
+		data := rpcSpanData(t, fixture.Transport)
+		assert.Contains(t, data, "before cancel")
+		assert.NotContains(t, data, "after cancel", "cancellation must finish the RPC span without another stream operation")
 	}, sentrytest.WithClientOptions(sentry.ClientOptions{
 		TracesSampleRate: new(1.0),
 	}))
