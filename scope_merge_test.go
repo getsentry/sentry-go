@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/getsentry/sentry-go/attribute"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/require"
@@ -122,7 +123,7 @@ func TestCaptureMergesScopeSnapshotAndEvent(t *testing.T) {
 				event := &Event{sdkMetaData: sdkMetaData{dsc: test.eventDSC}}
 				var native *Span
 				if test.nativeSpanID != zeroSpanID {
-					native = &Span{TraceID: traceID, SpanID: test.nativeSpanID, Op: "db.query", Description: "read users", Status: SpanStatusOK, Data: map[string]any{"query": "users"}}
+					native = &Span{traceID: traceID, spanID: test.nativeSpanID, parent: &Span{}, op: "db.query", name: "read users", status: SpanStatusOK, attributes: []attribute.Builder{attribute.String("query", "users")}}
 					ctx = context.WithValue(ctx, spanContextKey{}, native)
 				}
 				switch test.source {
@@ -137,8 +138,8 @@ func TestCaptureMergesScopeSnapshotAndEvent(t *testing.T) {
 				captured := requireSingleEvent(t, transport)
 				if native != nil {
 					want := Context{traceIDContextKey: traceID.String(), spanIDContextKey: spanID.String()}
-					if native.SpanID == spanID {
-						want["op"], want["description"], want["status"], want["data"] = native.Op, native.Description, native.Status.String(), native.Data
+					if native.spanID == spanID {
+						want["op"], want["description"], want["status"], want["data"] = "db.query", "read users", "ok", map[string]any{"query": "users"}
 					}
 					require.Equal(t, want, captured.Contexts[traceContextKey])
 				}
@@ -167,7 +168,7 @@ func TestCaptureMergesScopeSnapshotAndEvent(t *testing.T) {
 				case "propagation":
 					scope.SetPropagationContext(PropagationContext{TraceID: TraceID{2}, SpanID: SpanID{2}})
 				case "native":
-					ctx = context.WithValue(ctx, spanContextKey{}, &Span{TraceID: TraceID{3}, SpanID: SpanID{3}})
+					ctx = context.WithValue(ctx, spanContextKey{}, &Span{traceID: TraceID{3}, spanID: SpanID{3}})
 				case "external":
 					client.externalTraceResolver = testExternalResolverFunc(func(context.Context) (TraceID, SpanID, Sampled, bool) {
 						return TraceID{3}, SpanID{3}, SampledUndefined, true

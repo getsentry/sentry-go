@@ -158,7 +158,7 @@ func (a attributesOption) applyMeter(o *meterOptions) {
 	}
 }
 
-// WithAttributes sets attributes for the metric.
+// WithAttributes sets attributes on a metric.
 func WithAttributes(attrs ...attribute.Builder) MeterOption {
 	return attributesOption{attrs}
 }
@@ -462,17 +462,16 @@ type Transaction struct {
 
 // TransactionSpan is a finished child span of a [Transaction].
 type TransactionSpan struct {
-	TraceID      TraceID           `json:"trace_id"`
-	SpanID       SpanID            `json:"span_id"`
-	ParentSpanID SpanID            `json:"parent_span_id,omitzero"`
-	Op           string            `json:"op,omitempty"`
-	Description  string            `json:"description,omitempty"`
-	Status       SpanStatus        `json:"status,omitempty"`
-	Tags         map[string]string `json:"tags,omitempty"`
-	StartTime    time.Time         `json:"start_timestamp,omitzero"`
-	EndTime      time.Time         `json:"timestamp,omitzero"`
-	Data         map[string]any    `json:"data,omitempty"`
-	Origin       SpanOrigin        `json:"origin,omitempty"`
+	TraceID      TraceID        `json:"trace_id"`
+	SpanID       SpanID         `json:"span_id"`
+	ParentSpanID SpanID         `json:"parent_span_id,omitzero"`
+	Op           string         `json:"op,omitempty"`
+	Description  string         `json:"description,omitempty"`
+	Status       SpanStatus     `json:"status,omitempty"`
+	StartTime    time.Time      `json:"start_timestamp,omitzero"`
+	EndTime      time.Time      `json:"timestamp,omitzero"`
+	Data         map[string]any `json:"data,omitempty"`
+	Origin       SpanOrigin     `json:"origin,omitempty"`
 }
 
 // transactionItem is a transaction as handed to the telemetry processor.
@@ -665,7 +664,6 @@ func (t *Transaction) owned(spansShared bool) Transaction {
 	if spansShared {
 		owned.Spans = copyEach(t.Spans)
 		for _, span := range owned.Spans {
-			span.Tags = maps.Clone(span.Tags)
 			span.Data = maps.Clone(span.Data)
 		}
 	}

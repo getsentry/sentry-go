@@ -280,7 +280,7 @@ func TestIntegration(t *testing.T) {
 		if response != nil && response.Body != nil {
 			response.Body.Close()
 		}
-		span.Finish()
+		span.End()
 	}
 
 	if ok := testutils.FlushWithTimeout(sentryClient, testutils.FlushTimeout()); !ok {
@@ -465,7 +465,7 @@ func TestDataCollectionCollectsHeadersAndBodies(t *testing.T) {
 				t.Errorf("response body = %q, want %q", gotBody, responseBody)
 			}
 
-			span.Finish()
+			span.End()
 			if ok := testutils.FlushWithTimeout(sentryClient, testutils.FlushTimeout()); !ok {
 				t.Fatal("sentry.Flush timed out")
 			}
@@ -544,7 +544,7 @@ func TestSetCookieResponseHeadersPreserveAttributes(t *testing.T) {
 	}
 	response.Body.Close()
 
-	span.Finish()
+	span.End()
 	if ok := testutils.FlushWithTimeout(sentryClient, testutils.FlushTimeout()); !ok {
 		t.Fatal("sentry.Flush timed out")
 	}
@@ -615,7 +615,7 @@ func TestIntegration_GlobalClientOptions(t *testing.T) {
 	require.NotEmpty(t, sentryTrace)
 	require.Equal(t, traceparentFromSentryTraceHeader(t, sentryTrace), response.Request.Header.Get(sentry.TraceparentHeader))
 	require.Contains(t, response.Request.Header.Get(sentry.SentryBaggageHeader), "sentry-trace_id=")
-	span.Finish()
+	span.End()
 
 	if ok := testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout()); !ok {
 		t.Fatal("sentry.Flush timed out")
@@ -732,7 +732,7 @@ func TestIntegration_ResolvesPropagationOptionsFromRequestContext(t *testing.T) 
 				TracePropagationTargets: []string{test.target}, PropagateTraceparent: true, Release: "new",
 			}))
 			spanCtx, span := sentry.StartSpan(f.NewContext(context.Background()), "test")
-			defer span.Finish()
+			defer span.End()
 			request, err := http.NewRequestWithContext(spanCtx, http.MethodGet, "https://example.com", nil)
 			require.NoError(t, err)
 			const existing = "othervendor=value,sentry-release=old"
@@ -803,10 +803,6 @@ func TestRoundTripDoesNotMutateCallerRequest(t *testing.T) {
 					for _, header := range []string{sentry.SentryTraceHeader, sentry.SentryBaggageHeader, sentry.TraceparentHeader} {
 						assert.Len(t, roundTripRequest.Header.Values(header), test.wantHeaderCount, "round trip %d header %s", i, header)
 					}
-					child := sentry.SpanFromContext(roundTripRequest.Context())
-					require.NotNil(t, child)
-					assert.Equal(t, "http.client", child.Op)
-					assert.Equal(t, transaction.SpanID, child.ParentSpanID)
 					assert.Equal(t, "request value", roundTripRequest.Context().Value(requestContextKey{}))
 				}
 				cancel()
@@ -817,13 +813,14 @@ func TestRoundTripDoesNotMutateCallerRequest(t *testing.T) {
 						t.Fatalf("round trip %d context did not preserve cancellation", i)
 					}
 				}
-				transaction.Finish()
+				transaction.End()
 				fixture.Flush()
 				transactions := fixture.Transactions()
 				require.Len(t, transactions, 1)
 				require.Len(t, transactions[0].Spans, 3)
 				for _, span := range transactions[0].Spans {
 					assert.Equal(t, "http.client", span.Op)
+					assert.Equal(t, transaction.SpanID(), span.ParentSpanID)
 				}
 			}, sentrytest.WithClientOptions(sentry.ClientOptions{
 				TracesSampleRate:        new(1.0),
@@ -935,7 +932,7 @@ func TestDataCollectionFiltersQuerySpanData(t *testing.T) {
 				t.Fatal(err)
 			}
 			response.Body.Close()
-			span.Finish()
+			span.End()
 
 			if ok := testutils.FlushWithTimeout(sentryClient, testutils.FlushTimeout()); !ok {
 				t.Fatal("sentry.Flush timed out")
@@ -981,7 +978,7 @@ func TestFrozenBaggageReplacesPreviousTrace(t *testing.T) {
 			f := sentrytest.NewFixture(t)
 			ctx := f.NewContext(context.Background())
 			_, transaction := sentry.StartSpan(ctx, "incoming", sentry.ContinueFromHeaders("11111111111111111111111111111111-2222222222222222-1", test.incoming))
-			transaction.Finish()
+			transaction.End()
 			request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
 			require.NoError(t, err)
 			for _, value := range test.existing {
@@ -1111,7 +1108,7 @@ func TestTracePropagationTargets(t *testing.T) {
 						assert.Empty(t, request.Header)
 
 						if transaction != nil {
-							transaction.Finish()
+							transaction.End()
 						}
 						fixture.Flush()
 						if !parentSpan {
@@ -1124,7 +1121,7 @@ func TestTracePropagationTargets(t *testing.T) {
 						span := transactions[0].Spans[0]
 						assert.Equal(t, "http.client", span.Op)
 						assert.Equal(t, "GET https://example.com/foo", span.Description)
-						assert.Equal(t, transaction.SpanID, span.ParentSpanID)
+						assert.Equal(t, transaction.SpanID(), span.ParentSpanID)
 						assert.Equal(t, sentry.SpanStatusOK, span.Status)
 						assert.Equal(t, float64(http.StatusOK), span.Data["http.response.status_code"])
 						assert.False(t, span.EndTime.IsZero())

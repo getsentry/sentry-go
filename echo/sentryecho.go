@@ -79,6 +79,7 @@ func (h *handler) handle(next echo.HandlerFunc) echo.HandlerFunc {
 			sentry.WithOpName("http.server"),
 			sentry.WithTransactionSource(transactionSource),
 			sentry.WithSpanOrigin(sentry.SpanOriginEcho),
+			sentry.WithSpanAttributes(attribute.String("http.request.method", r.Method)),
 		}
 
 		var transaction *sentry.Span
@@ -89,7 +90,6 @@ func (h *handler) handle(next echo.HandlerFunc) echo.HandlerFunc {
 				fmt.Sprintf("%s %s", r.Method, transactionName),
 				options...,
 			)
-			transaction.SetAttributes(attribute.String("http.request.method", r.Method))
 			defer func() {
 				var status int
 				if resp, err := echo.UnwrapResponse(ctx.Response()); err == nil && resp.Status != 0 {
@@ -107,7 +107,7 @@ func (h *handler) handle(next echo.HandlerFunc) echo.HandlerFunc {
 					transaction.SetStatus(sentry.HTTPtoSpanStatus(status))
 					transaction.SetAttributes(attribute.Int("http.response.status_code", status))
 				}
-				transaction.Finish()
+				transaction.End()
 			}()
 		}
 

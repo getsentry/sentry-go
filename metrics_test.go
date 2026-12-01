@@ -291,10 +291,10 @@ func Test_sentryMeter_TracePropagationWithTransaction(t *testing.T) {
 
 	// Start a new transaction
 	txnCtx, txn := StartSpan(ctx, "test-transaction")
-	defer txn.Finish()
+	defer txn.End()
 
-	expectedTraceID := txn.TraceID
-	expectedSpanID := txn.SpanID
+	expectedTraceID := txn.TraceID()
+	expectedSpanID := txn.SpanID()
 
 	meter := NewMeter(ctx)
 	meter.WithCtx(txnCtx).Count("test.count", 42)
@@ -324,7 +324,7 @@ func TestSentryMeter_ExplicitScopePrecedesFallbackTrace(t *testing.T) {
 	t.Parallel()
 	ctx, transport := setupMetricsTest()
 	fallbackCtx, fallback := StartSpan(ctx, "fallback")
-	defer fallback.Finish()
+	defer fallback.End()
 	meter := NewMeter(fallbackCtx)
 	emitCtx, scope := WithScope(context.Background())
 	wantTraceID := TraceIDFromHex("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")

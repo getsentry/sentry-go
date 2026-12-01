@@ -95,16 +95,12 @@
             "span_id": "volatile",
             "start_timestamp": "volatile",
             "status": "ok",
-            "tags": {
-              "db": "primary"
-            },
             "timestamp": "volatile",
             "trace_id": "volatile"
           }
         ],
         "start_timestamp": "volatile",
         "tags": {
-          "route": "orders",
           "tag": "value"
         },
         "timestamp": "volatile",

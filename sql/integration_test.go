@@ -121,7 +121,7 @@ func TestIntegration_EmitsQueryAndExecSpans(t *testing.T) {
 				require.NoError(t, err)
 				_ = rows.Close()
 
-				parent.Finish()
+				parent.End()
 
 				f.Flush()
 
@@ -143,9 +143,9 @@ func TestIntegration_EmitsQueryAndExecSpans(t *testing.T) {
 				require.NotNil(t, gotExec, "missing db.sql.exec span")
 				require.NotNil(t, gotQuery, "missing db.sql.query span")
 
-				assert.Equal(t, parent.SpanID, gotExec.ParentSpanID,
+				assert.Equal(t, parent.SpanID(), gotExec.ParentSpanID,
 					"exec span must be a direct child of the root transaction")
-				assert.Equal(t, parent.SpanID, gotQuery.ParentSpanID,
+				assert.Equal(t, parent.SpanID(), gotQuery.ParentSpanID,
 					"query span must be a direct child of the root transaction")
 
 				assert.Equal(t, sentrysql.SpanOrigin, gotExec.Origin)
@@ -195,7 +195,7 @@ func TestIntegration_TransactionSpansParentQueries(t *testing.T) {
 					_ = rows.Close()
 
 					require.NoError(t, tc.finish(tx))
-					parent.Finish()
+					parent.End()
 					f.Flush()
 
 					txns := f.Transactions()
@@ -217,7 +217,7 @@ func TestIntegration_TransactionSpansParentQueries(t *testing.T) {
 					require.NotNil(t, execSpan, "missing db.sql.exec span")
 					require.NotNil(t, querySpan, "missing db.sql.query span")
 
-					assert.Equal(t, parent.SpanID, txnSpan.ParentSpanID)
+					assert.Equal(t, parent.SpanID(), txnSpan.ParentSpanID)
 					assert.Equal(t, txnSpan.SpanID, execSpan.ParentSpanID)
 					assert.Equal(t, txnSpan.SpanID, querySpan.ParentSpanID)
 					assert.Equal(t, tc.wantStatus, txnSpan.Status)
@@ -266,7 +266,7 @@ func TestIntegration_TransactionExecObfuscatesPII(t *testing.T) {
 				require.NoError(t, err)
 
 				require.NoError(t, tx.Commit())
-				parent.Finish()
+				parent.End()
 				f.Flush()
 
 				txns := f.Transactions()
@@ -310,7 +310,7 @@ func TestIntegration_ErrSkipDoesNotDuplicateSpans(t *testing.T) {
 		require.NoError(t, err)
 		_ = rows.Close()
 
-		parent.Finish()
+		parent.End()
 		f.Flush()
 
 		txns := f.Transactions()
@@ -319,7 +319,7 @@ func TestIntegration_ErrSkipDoesNotDuplicateSpans(t *testing.T) {
 
 		var execCount, queryCount int
 		for _, span := range txns[0].Spans {
-			assert.Equal(t, parent.SpanID, span.ParentSpanID)
+			assert.Equal(t, parent.SpanID(), span.ParentSpanID)
 			assert.Equal(t, sentry.SpanStatusOK, span.Status)
 
 			switch span.Op {
@@ -391,7 +391,7 @@ func TestIntegration_ErrorStatusPropagates(t *testing.T) {
 				require.True(t, errors.Is(err, fakedriver.ErrDriver),
 					"driver error must propagate: %v", err)
 
-				parent.Finish()
+				parent.End()
 				f.Flush()
 
 				txns := f.Transactions()

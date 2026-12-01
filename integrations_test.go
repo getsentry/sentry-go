@@ -378,7 +378,7 @@ func TestGlobalTagsIntegration(t *testing.T) {
 	)
 
 	_, transaction := StartSpan(ContextWithClient(ContextWithScope(context.Background(), scope), client), "transaction")
-	transaction.Finish()
+	transaction.End()
 	assertEqual(t,
 		transport.Transactions()[0].Tags,
 		transport.lastEvent.Tags,

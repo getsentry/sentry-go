@@ -99,7 +99,7 @@ func (s *SentryRoundTripper) RoundTrip(request *http.Request) (*http.Response, e
 		sentry.WithOpName("http.client"),
 		sentry.WithSpanOrigin(spanOrigin),
 	)
-	defer span.Finish()
+	defer span.End()
 
 	if query := dc.FilterQueryString(request.URL.RawQuery); query != "" {
 		span.SetAttributes(attribute.String("http.query", "?"+query))

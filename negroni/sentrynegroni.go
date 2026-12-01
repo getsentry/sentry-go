@@ -58,6 +58,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.Ha
 		sentry.WithOpName("http.server"),
 		sentry.WithTransactionSource(sentry.SourceURL),
 		sentry.WithSpanOrigin(sentry.SpanOriginNegroni),
+		sentry.WithSpanAttributes(attribute.String("http.request.method", r.Method)),
 	}
 
 	var transaction *sentry.Span
@@ -70,12 +71,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.Ha
 			traceutils.GetHTTPSpanName(r),
 			options...,
 		)
-		transaction.SetAttributes(attribute.String("http.request.method", r.Method))
 		defer func() {
 			status := rw.Status()
 			transaction.SetStatus(sentry.HTTPtoSpanStatus(status))
 			transaction.SetAttributes(attribute.Int("http.response.status_code", status))
-			transaction.Finish()
+			transaction.End()
 		}()
 	}
 

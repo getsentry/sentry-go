@@ -55,10 +55,10 @@ func CheckRequestIsolation(t *testing.T, request func() (context.Context, contex
 		if scopes[scope] {
 			t.Fatal("request reused a scope")
 		}
-		if traces[span.TraceID] {
+		if traces[span.TraceID()] {
 			t.Fatal("request reused a trace ID")
 		}
-		scopes[scope], traces[span.TraceID] = true, true
+		scopes[scope], traces[span.TraceID()] = true, true
 	}
 	if len(scopes) != concurrentRequests+2 {
 		t.Errorf("isolated requests = %d, want %d", len(scopes), concurrentRequests+2)

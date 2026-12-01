@@ -20,7 +20,7 @@ func TestExternalSamplingPropagation(t *testing.T) {
 		for _, native := range []bool{false, true} {
 			if native {
 				rootCtx, root := sentry.StartSpan(ctx, "native")
-				defer root.Finish()
+				defer root.End()
 				ctx = rootCtx
 			}
 			for _, test := range []struct {

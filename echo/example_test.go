@@ -15,7 +15,7 @@ func Example() {
 	router.GET("/", func(c *echo.Context) error {
 		expensiveThing := func(ctx context.Context) error {
 			_, span := sentry.StartSpan(ctx, "expensive_thing")
-			defer span.Finish()
+			defer span.End()
 			// do resource intensive thing
 			return nil
 		}

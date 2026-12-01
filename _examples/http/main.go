@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/attribute"
 	sentryhttp "github.com/getsentry/sentry-go/http"
 )
 
@@ -69,7 +70,7 @@ func run() error {
 		// ... or a TracesSampler
 		TracesSampler: sentry.TracesSampler(func(ctx sentry.SamplingContext) float64 {
 			// Don't sample health checks.
-			if ctx.Span.Name == "GET /health" {
+			if ctx.Name == "GET /health" {
 				return 0.0
 			}
 
@@ -105,7 +106,7 @@ func run() error {
 
 		// Set a custom transaction name: use "Home" instead of the
 		// default "/" based on r.URL.Path.
-		sentry.TransactionFromContext(ctx).Name = "Home"
+		sentry.TransactionFromContext(ctx).SetName("Home")
 
 		// The next block of code shows how to instrument concurrent
 		// tasks.
@@ -114,7 +115,7 @@ func run() error {
 		go func() {
 			defer wg.Done()
 			_, span := sentry.StartSpan(ctx, "template.execute")
-			defer span.Finish()
+			defer span.End()
 			err := t.Execute(w, time.Now().UnixNano())
 			if err != nil {
 				log.Printf("[%q] %s", r.URL.Path, err)
@@ -124,7 +125,7 @@ func run() error {
 		go func() {
 			defer wg.Done()
 			_, span := sentry.StartSpan(ctx, "sleep")
-			defer span.Finish()
+			defer span.End()
 			// For demonstration only, ensure homepage loading takes
 			// at least 40ms.
 			time.Sleep(40 * time.Millisecond)
@@ -154,11 +155,11 @@ func run() error {
 
 		spanCtx, span := sentry.StartSpan(ctx, "NewImage")
 		img := NewImage(spanCtx, 128, 128, []byte(q))
-		span.Finish()
+		span.End()
 
 		_, span = sentry.StartSpan(ctx, "png.Encode")
 		err := png.Encode(w, img)
-		span.Finish()
+		span.End()
 
 		if err != nil {
 			log.Printf("[%q] %s", r.URL.Path, err)
@@ -217,28 +218,22 @@ img {
 func NewImage(ctx context.Context, width, height int, seed []byte) image.Image {
 	_, span := sentry.StartSpan(ctx, "sha256")
 	b := sha256.Sum256(seed)
-	span.Finish()
+	span.End()
 
 	img := image.NewGray(image.Rect(0, 0, width, height))
 
 	_, span = sentry.StartSpan(ctx, "img")
-	defer span.Finish()
+	defer span.End()
 	for i := 0; i < len(img.Pix); i += len(b) {
 		select {
 		case <-ctx.Done():
 			// Context canceled, abort image generation.
 
-			// Set a tag on the current span.
-			span.SetTag("canceled", "yes")
-			// Set a tag on the current transaction.
-			//
-			// Note that spans are not designed to be mutated from
-			// concurrent goroutines. If multiple goroutines may try
-			// to mutate a span/transaction, for example to set
-			// tags, use a mutex to synchronize changes, or use a
-			// channel to communicate the desired changes back into
-			// the goroutine where the span was created.
-			sentry.TransactionFromContext(ctx).SetTag("img.canceled", "yes")
+			// Set an attribute on the current span.
+			span.SetAttributes(attribute.Bool("canceled", true))
+			// Set an attribute on the current transaction. Span
+			// methods are safe to call from concurrent goroutines.
+			sentry.TransactionFromContext(ctx).SetAttributes(attribute.Bool("img.canceled", true))
 
 			// Spot the bug: the returned image cannot be encoded as
 			// PNG and will cause an error that will be reported to

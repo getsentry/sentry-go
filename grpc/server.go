@@ -76,6 +76,13 @@ func startServerTransaction(ctx context.Context, fullMethod string) (context.Con
 
 	var transaction *sentry.Span
 	if owned {
+		attrs := []attribute.Builder{attribute.String("rpc.system", "grpc")}
+		if service != "" {
+			attrs = append(attrs, attribute.String("rpc.service", service))
+		}
+		if method != "" {
+			attrs = append(attrs, attribute.String("rpc.method", method))
+		}
 		ctx, transaction = sentry.StartSpan(
 			ctx,
 			name,
@@ -83,14 +90,8 @@ func startServerTransaction(ctx context.Context, fullMethod string) (context.Con
 			sentry.WithOpName(defaultServerOperationName),
 			sentry.WithTransactionSource(sentry.SourceRoute),
 			sentry.WithSpanOrigin(sentry.SpanOriginGrpc),
+			sentry.WithSpanAttributes(attrs...),
 		)
-		if service != "" {
-			transaction.SetAttributes(attribute.String("rpc.service", service))
-		}
-		if method != "" {
-			transaction.SetAttributes(attribute.String("rpc.method", method))
-		}
-		transaction.SetAttributes(attribute.String("rpc.system", "grpc"))
 	}
 
 	return ctx, transaction, owned
@@ -122,7 +123,7 @@ func UnaryServerInterceptor(opts ServerOptions) grpc.UnaryServerInterceptor {
 		if owned {
 			defer func() {
 				setRPCStatus(transaction, err)
-				transaction.Finish()
+				transaction.End()
 			}()
 		}
 
@@ -144,7 +145,7 @@ func StreamServerInterceptor(opts ServerOptions) grpc.StreamServerInterceptor {
 		if owned {
 			defer func() {
 				setRPCStatus(transaction, err)
-				transaction.Finish()
+				transaction.End()
 			}()
 		}
 

@@ -36,7 +36,7 @@ func (r *spanRecorder) record(s *Span) {
 		r.overflowOnce.Do(func() {
 			root := r.spans[0]
 			debuglog.Printf("Too many spans: dropping spans from transaction with TraceID=%s SpanID=%s limit=%d",
-				root.TraceID, root.SpanID, maxSpans)
+				root.traceID, root.spanID, maxSpans)
 		})
 		// TODO(tracing): mark the transaction event in some way to
 		// communicate that spans were dropped.

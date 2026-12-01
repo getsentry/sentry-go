@@ -100,6 +100,7 @@ func (h *handler) handle(ctx fiber.Ctx) error {
 		sentry.WithOpName("http.server"),
 		sentry.WithTransactionSource(transactionSource),
 		sentry.WithSpanOrigin(sentry.SpanOriginFiber),
+		sentry.WithSpanAttributes(attribute.String("http.request.method", r.Method)),
 	}
 
 	var transaction *sentry.Span
@@ -109,7 +110,6 @@ func (h *handler) handle(ctx fiber.Ctx) error {
 			fmt.Sprintf("%s %s", r.Method, transactionName),
 			options...,
 		)
-		transaction.SetAttributes(attribute.String("http.request.method", r.Method))
 		defer func() {
 			if routePath := ctx.Route().Path; routePath != "" && !ctx.IsMiddleware() {
 				transaction.SetName(fmt.Sprintf("%s %s", r.Method, routePath))
@@ -118,7 +118,7 @@ func (h *handler) handle(ctx fiber.Ctx) error {
 			status := ctx.Response().StatusCode()
 			transaction.SetStatus(sentry.HTTPtoSpanStatus(status))
 			transaction.SetAttributes(attribute.Int("http.response.status_code", status))
-			transaction.Finish()
+			transaction.End()
 		}()
 	}
 	storedCtx.ctx = requestCtx

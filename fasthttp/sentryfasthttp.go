@@ -100,6 +100,7 @@ func (h *Handler) Handle(handler fasthttp.RequestHandler) fasthttp.RequestHandle
 			sentry.WithOpName("http.server"),
 			sentry.WithTransactionSource(sentry.SourceURL),
 			sentry.WithSpanOrigin(sentry.SpanOriginFastHTTP),
+			sentry.WithSpanAttributes(attribute.String("http.request.method", r.Method)),
 		}
 
 		var transaction *sentry.Span
@@ -109,12 +110,11 @@ func (h *Handler) Handle(handler fasthttp.RequestHandler) fasthttp.RequestHandle
 				fmt.Sprintf("%s %s", r.Method, string(ctx.Path())),
 				options...,
 			)
-			transaction.SetAttributes(attribute.String("http.request.method", r.Method))
 			defer func() {
 				status := ctx.Response.StatusCode()
 				transaction.SetStatus(sentry.HTTPtoSpanStatus(status))
 				transaction.SetAttributes(attribute.Int("http.response.status_code", status))
-				transaction.Finish()
+				transaction.End()
 			}()
 		}
 		storedCtx.ctx = requestCtx

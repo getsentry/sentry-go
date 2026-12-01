@@ -41,21 +41,19 @@ func TestEnvelopes(t *testing.T) {
 			sentry.WithTransactionSource(sentry.SourceRoute),
 			sentry.WithSpanOrigin(sentry.SpanOriginStdLib),
 		)
-		root.SetTag("route", "orders")
-		root.SetData("http.response.status_code", 200)
-		root.Status = sentry.SpanStatusOK
+		root.SetAttributes(attribute.Int("http.response.status_code", 200))
+		root.SetStatus(sentry.SpanStatusOK)
 		_, child := sentry.StartSpan(rootCtx, "SELECT 1", sentry.WithOpName("db.query"))
-		child.SetTag("db", "primary")
-		child.SetData("db.system", "postgresql")
-		child.Status = sentry.SpanStatusOK
-		child.Finish()
+		child.SetAttributes(attribute.String("db.system", "postgresql"))
+		child.SetStatus(sentry.SpanStatusOK)
+		child.End()
 		event := sentry.NewEvent()
 		event.Level = sentry.LevelError
 		event.Message = "checkout failed"
 		event.SetException(errors.New("boom"), 1)
 		event.Exception[0].Stacktrace = &sentry.Stacktrace{Frames: []sentry.Frame{{Function: "checkout", Module: "shop", Filename: "shop.go", Lineno: 7, InApp: true}}}
 		sentry.CaptureEvent(rootCtx, event)
-		root.Finish()
+		root.End()
 
 		sentry.CaptureCheckIn(ctx,
 			&sentry.CheckIn{MonitorSlug: "nightly", Status: sentry.CheckInStatusOK, Duration: 2 * time.Second},

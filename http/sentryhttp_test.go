@@ -57,12 +57,13 @@ func TestNestedMiddlewarePreservesActiveTransaction(t *testing.T) {
 	}))
 	handler.ServeHTTP(httptest.NewRecorder(), request)
 
-	require.Equal(t, "outer", outer.Name)
-	require.True(t, outer.EndTime.IsZero(), "nested middleware finished the outer transaction")
-	child.Finish()
-	outer.Finish()
+	fixture.Flush()
+	require.Empty(t, fixture.Transactions(), "nested middleware finished the outer transaction")
+	child.End()
+	outer.End()
 	fixture.Flush()
 	require.Len(t, fixture.Transactions(), 1)
+	require.Equal(t, "outer", fixture.Transactions()[0].Name)
 }
 
 func TestIncomingBaggageUsesAllHeaderLines(t *testing.T) {
@@ -517,5 +518,23 @@ func TestInformationalResponsePreservesFinalStatus(t *testing.T) {
 			require.Equal(t, float64(tt.status), traceContext.Data["http.response.status_code"])
 			require.Equal(t, sentry.HTTPtoSpanStatus(tt.status), traceContext.Status)
 		})
+	}
+}
+
+func TestSamplerSeesRequestMethod(t *testing.T) {
+	var method string
+	f := sentrytest.NewFixture(t, sentrytest.WithClientOptions(sentry.ClientOptions{
+		TracesSampler: func(sc sentry.SamplingContext) float64 {
+			method = sc.Attributes["http.request.method"].AsString()
+			return 1
+		},
+	}))
+	request := httptest.NewRequest(http.MethodOptions, "http://example.test/users/42", nil)
+	request = request.WithContext(f.NewContext(context.Background()))
+	handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})
+	sentryhttp.New(sentryhttp.Options{}).Handle(handler).ServeHTTP(httptest.NewRecorder(), request)
+
+	if method != http.MethodOptions {
+		t.Errorf("sampler saw method %q, want %q", method, http.MethodOptions)
 	}
 }

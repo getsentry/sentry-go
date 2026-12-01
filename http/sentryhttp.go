@@ -98,6 +98,7 @@ func (h *Handler) handle(handler http.Handler) http.HandlerFunc {
 			sentry.WithOpName("http.server"),
 			sentry.WithTransactionSource(transactionSource),
 			sentry.WithSpanOrigin(sentry.SpanOriginStdLib),
+			sentry.WithSpanAttributes(attribute.String("http.request.method", r.Method)),
 		}
 
 		var transaction *sentry.Span
@@ -107,7 +108,6 @@ func (h *Handler) handle(handler http.Handler) http.HandlerFunc {
 				traceutils.GetHTTPSpanName(r),
 				options...,
 			)
-			transaction.SetAttributes(attribute.String("http.request.method", r.Method))
 			defer func() {
 				// r.Pattern is populated by ServeMux after routing, so we
 				// read it here in the defer after the handler has run.
@@ -118,7 +118,7 @@ func (h *Handler) handle(handler http.Handler) http.HandlerFunc {
 				status := rw.Status()
 				transaction.SetStatus(sentry.HTTPtoSpanStatus(status))
 				transaction.SetAttributes(attribute.Int("http.response.status_code", status))
-				transaction.Finish()
+				transaction.End()
 			}()
 		}
 

@@ -55,5 +55,5 @@ func (t *sentryTx) finish(err error, status sentry.SpanStatus) {
 	} else {
 		span.SetStatus(status)
 	}
-	span.Finish()
+	span.End()
 }

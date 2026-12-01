@@ -42,7 +42,7 @@ func finishSpan(span *sentry.Span, err error) {
 		return
 	}
 	setRPCStatus(span, err)
-	span.Finish()
+	span.End()
 }
 
 func startClientSpan(ctx context.Context, method string) (context.Context, *sentry.Span) {

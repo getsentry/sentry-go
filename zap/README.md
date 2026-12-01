@@ -154,7 +154,7 @@ ctx := context.Background()
 
 // Start a transaction
 ctx, span := sentry.StartSpan(ctx, "operation.name")
-defer span.Finish()
+defer span.End()
 
 // Create logger with the span's context
 sentryCore := sentryzap.NewSentryCore(ctx, sentryzap.Option{})
@@ -175,7 +175,7 @@ logger := zap.New(sentryCore)
 
 // Start a transaction
 ctx, span := sentry.StartSpan(ctx, "operation.name")
-defer span.Finish()
+defer span.End()
 
 // Create a logger scoped to this transaction
 scopedLogger := logger.With(sentryzap.Context(ctx))

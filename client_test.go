@@ -18,6 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/getsentry/sentry-go/attribute"
 	"github.com/getsentry/sentry-go/internal/debuglog"
 	"github.com/getsentry/sentry-go/internal/ratelimit"
 	"github.com/getsentry/sentry-go/internal/testutils"
@@ -338,15 +339,15 @@ func TestCaptureMessagePreservesActiveSpanTraceContext(t *testing.T) {
 				ctx = ContextWithScope(ctx, NewScope())
 			}
 			transactionCtx, transaction := StartSpan(ctx, "request", WithOpName("http.server"))
-			transaction.SetData("http.request.method", http.MethodGet)
+			transaction.SetAttributes(attribute.String("http.request.method", http.MethodGet))
 			capture := CaptureMessage
 			if test.directClient {
 				capture = client.CaptureMessage
 			}
 			require.NotEmpty(t, capture(transactionCtx, "message"))
 			require.Equal(t, Context{
-				traceIDContextKey: transaction.TraceID.String(),
-				spanIDContextKey:  transaction.SpanID.String(),
+				traceIDContextKey: transaction.TraceID().String(),
+				spanIDContextKey:  transaction.SpanID().String(),
 				"op":              "http.server",
 				"data":            map[string]any{"http.request.method": http.MethodGet},
 			}, requireSingleEvent(t, transport).Contexts[traceContextKey])
@@ -1022,7 +1023,7 @@ func TestBeforeSendTransactionCanDropTransaction(t *testing.T) {
 	_, transaction := StartSpan(ctx,
 		"Foo",
 	)
-	transaction.Finish()
+	transaction.End()
 
 	if len(transport.Transactions()) != 0 {
 		t.Error("expected transaction to be dropped")
@@ -1056,13 +1057,13 @@ func TestBeforeSendTransactionIsCalled(t *testing.T) {
 	_, transaction := StartSpan(ctx,
 		"Foo",
 	)
-	transaction.Finish()
+	transaction.End()
 
 	sent := transport.Transactions()[0]
 	assertEqual(t, sent.Name, "Bar")
 	// Make sure it's the same span
-	assertEqual(t, sent.Trace.SpanID, transaction.SpanID)
-	assertEqual(t, transport.Envelopes()[0].Header.Trace["trace_id"], transaction.TraceID.String())
+	assertEqual(t, sent.Trace.SpanID, transaction.SpanID())
+	assertEqual(t, transport.Envelopes()[0].Header.Trace["trace_id"], transaction.TraceID().String())
 }
 
 func TestIgnoreErrors(t *testing.T) {
@@ -1164,7 +1165,7 @@ func TestIgnoreTransactions(t *testing.T) {
 			_, transaction := StartSpan(ctx,
 				tt.transaction,
 			)
-			transaction.Finish()
+			transaction.End()
 
 			dropped := len(transport.Transactions()) == 0
 			if tt.expectDrop != dropped {
@@ -1193,7 +1194,7 @@ func TestTraceIgnoreStatusCode_EmptyCode(t *testing.T) {
 
 	_, transaction := StartSpan(ctx, "test")
 	// Transaction has no http.response.status_code
-	transaction.Finish()
+	transaction.End()
 
 	dropped := len(transport.Transactions()) == 0
 	assertEqual(t, dropped, false, "expected transaction to not be dropped")
@@ -1298,15 +1299,19 @@ func TestTraceIgnoreStatusCodes(t *testing.T) {
 
 			transactionCtx, transaction := StartSpan(ctx, "test")
 			_, child := StartSpan(transactionCtx, "child")
-			child.Finish()
+			child.End()
 			firstExportAfterFinish := name == "404 in ignore range" || name == "Single status code as single-element slice"
 			var baggage string
 			if !firstExportAfterFinish {
 				baggage = transaction.ToBaggage()
 			}
 			// Simulate HTTP response data like the integrations do
-			transaction.SetData("http.response.status_code", tt.statusCode)
-			transaction.Finish()
+			statusCode := attribute.String("http.response.status_code", fmt.Sprint(tt.statusCode))
+			if code, ok := tt.statusCode.(int); ok {
+				statusCode = attribute.Int("http.response.status_code", code)
+			}
+			transaction.SetAttributes(statusCode)
+			transaction.End()
 			if !firstExportAfterFinish {
 				assertBaggageStringsEqual(t, baggage, transaction.ToBaggage())
 			}
@@ -1320,7 +1325,7 @@ func TestTraceIgnoreStatusCodes(t *testing.T) {
 				}
 			}
 			if firstExportAfterFinish {
-				require.Equal(t, SampledFalse, transaction.Sampled)
+				require.Equal(t, SampledFalse, transaction.sampled)
 				require.NotEmpty(t, CaptureMessage(transactionCtx, "after finish"))
 				dsc, err := DynamicSamplingContextFromHeader([]byte(GetBaggage(transactionCtx)))
 				require.NoError(t, err)
@@ -1942,8 +1947,8 @@ func TestClient_MultiClientSetup(t *testing.T) {
 		for _, event := range overrideTransport.Events() {
 			require.Equal(t, want.Entries, event.sdkMetaData.dsc.Entries)
 		}
-		child.Finish()
-		root.Finish()
+		child.End()
+		root.End()
 		require.Len(t, creatorTransport.Transactions(), 1)
 		require.Equal(t, want.Entries, creatorTransport.Envelopes()[0].Header.Trace)
 	})
@@ -1967,7 +1972,7 @@ func TestClient_MultiClientSetup(t *testing.T) {
 		frozenDSC, err := DynamicSamplingContextFromHeader([]byte(frozen))
 		require.NoError(t, err)
 		initClient("second", second)
-		root.Finish()
+		root.End()
 		assert.Empty(t, first.Envelopes())
 		require.Len(t, second.Transactions(), 1)
 		assert.Equal(t, frozenDSC.Entries, second.Envelopes()[0].Header.Trace)

@@ -67,6 +67,7 @@ func (h *handler) handle(ctx iris.Context) {
 		sentry.WithOpName("http.server"),
 		sentry.WithTransactionSource(sentry.SourceRoute),
 		sentry.WithSpanOrigin(sentry.SpanOriginIris),
+		sentry.WithSpanAttributes(attribute.String("http.request.method", r.Method)),
 	}
 
 	currentRoute := ctx.GetCurrentRoute()
@@ -79,11 +80,10 @@ func (h *handler) handle(ctx iris.Context) {
 			fmt.Sprintf("%s %s", currentRoute.Method(), currentRoute.Path()),
 			options...,
 		)
-		transaction.SetAttributes(attribute.String("http.request.method", r.Method))
 		defer func() {
 			transaction.SetAttributes(attribute.Int("http.response.status_code", ctx.GetStatusCode()))
 			transaction.SetStatus(sentry.HTTPtoSpanStatus(ctx.GetStatusCode()))
-			transaction.Finish()
+			transaction.End()
 		}()
 	}
 

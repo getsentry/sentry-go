@@ -674,7 +674,7 @@ func TestSentryLogger_ScopeSetAttributesNoLeak(t *testing.T) {
 		attribute.Bool("key.bool", true),
 	)
 	txnCtx, txn := StartSpan(scopedCtx, "test-transaction")
-	defer txn.Finish()
+	defer txn.End()
 
 	loggerOutsideScope := NewLogger(ctx)
 	loggerOutsideScope.Info().Emit("message without attrs")

@@ -39,7 +39,7 @@ func main() {
 
 func getExamplePage(ctx context.Context, httpClient *http.Client) error {
 	ctx, span := sentry.StartSpan(ctx, "getExamplePage")
-	defer span.Finish()
+	defer span.End()
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
 	if err != nil {

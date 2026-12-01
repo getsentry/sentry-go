@@ -58,7 +58,7 @@ func main() {
 
 func unaryExample(client examplepb.ExampleServiceClient) {
 	ctx, transaction := sentry.StartSpan(context.Background(), "unaryExample")
-	defer transaction.Finish()
+	defer transaction.End()
 
 	// Add metadata to the context
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(
@@ -81,7 +81,7 @@ func unaryExample(client examplepb.ExampleServiceClient) {
 
 func streamExample(client examplepb.ExampleServiceClient) {
 	ctx, transaction := sentry.StartSpan(context.Background(), "streamExample")
-	defer transaction.Finish()
+	defer transaction.End()
 
 	// Add metadata to the context
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(

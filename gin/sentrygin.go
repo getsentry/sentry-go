@@ -76,6 +76,7 @@ func (h *handler) handle(c *gin.Context) {
 		sentry.WithOpName("http.server"),
 		sentry.WithTransactionSource(transactionSource),
 		sentry.WithSpanOrigin(sentry.SpanOriginGin),
+		sentry.WithSpanAttributes(attribute.String("http.request.method", c.Request.Method)),
 	}
 
 	var transaction *sentry.Span
@@ -86,12 +87,11 @@ func (h *handler) handle(c *gin.Context) {
 			fmt.Sprintf("%s %s", c.Request.Method, transactionName),
 			options...,
 		)
-		transaction.SetAttributes(attribute.String("http.request.method", c.Request.Method))
 		defer func() {
 			status := c.Writer.Status()
 			transaction.SetStatus(sentry.HTTPtoSpanStatus(status))
 			transaction.SetAttributes(attribute.Int("http.response.status_code", status))
-			transaction.Finish()
+			transaction.End()
 		}()
 	}
 

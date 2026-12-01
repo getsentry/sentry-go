@@ -107,5 +107,5 @@ func finishSpan(span *sentry.Span, err error) {
 	} else {
 		span.SetStatus(sentry.SpanStatusOK)
 	}
-	span.Finish()
+	span.End()
 }
