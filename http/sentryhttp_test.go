@@ -23,6 +23,23 @@ import (
 
 type contextKey struct{}
 
+func TestTransactionIsNamedAfterMuxPattern(t *testing.T) {
+	t.Parallel()
+
+	fixture := sentrytest.NewFixture(t, sentrytest.WithClientOptions(sentry.ClientOptions{TracesSampleRate: new(1.0)}))
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /users/{id}", func(http.ResponseWriter, *http.Request) {})
+	request := httptest.NewRequest(http.MethodGet, "http://example.test/users/42", nil)
+	request = request.WithContext(fixture.NewContext(context.Background()))
+	sentryhttp.New(sentryhttp.Options{}).Handle(mux).ServeHTTP(httptest.NewRecorder(), request)
+	fixture.Flush()
+
+	tx := fixture.Transactions()[0]
+	if tx.Name != "GET /users/{id}" || tx.TransactionInfo.Source != sentry.SourceRoute {
+		t.Errorf("transaction = %q with source %q, want the mux pattern with source route", tx.Name, tx.TransactionInfo.Source)
+	}
+}
+
 func TestNestedMiddlewarePreservesActiveTransaction(t *testing.T) {
 	t.Parallel()
 

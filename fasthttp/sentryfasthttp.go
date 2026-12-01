@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/attribute"
 	"github.com/getsentry/sentry-go/internal/debuglog"
 	"github.com/getsentry/sentry-go/internal/util"
 	"github.com/valyala/fasthttp"
@@ -108,11 +109,11 @@ func (h *Handler) Handle(handler fasthttp.RequestHandler) fasthttp.RequestHandle
 				fmt.Sprintf("%s %s", r.Method, string(ctx.Path())),
 				options...,
 			)
-			transaction.SetData("http.request.method", r.Method)
+			transaction.SetAttributes(attribute.String("http.request.method", r.Method))
 			defer func() {
 				status := ctx.Response.StatusCode()
-				transaction.Status = sentry.HTTPtoSpanStatus(status)
-				transaction.SetData("http.response.status_code", status)
+				transaction.SetStatus(sentry.HTTPtoSpanStatus(status))
+				transaction.SetAttributes(attribute.Int("http.response.status_code", status))
 				transaction.Finish()
 			}()
 		}

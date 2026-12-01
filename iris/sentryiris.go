@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/attribute"
 	"github.com/getsentry/sentry-go/internal/util"
 	"github.com/kataras/iris/v12"
 )
@@ -78,10 +79,10 @@ func (h *handler) handle(ctx iris.Context) {
 			fmt.Sprintf("%s %s", currentRoute.Method(), currentRoute.Path()),
 			options...,
 		)
-		transaction.SetData("http.request.method", r.Method)
+		transaction.SetAttributes(attribute.String("http.request.method", r.Method))
 		defer func() {
-			transaction.SetData("http.response.status_code", ctx.GetStatusCode())
-			transaction.Status = sentry.HTTPtoSpanStatus(ctx.GetStatusCode())
+			transaction.SetAttributes(attribute.Int("http.response.status_code", ctx.GetStatusCode()))
+			transaction.SetStatus(sentry.HTTPtoSpanStatus(ctx.GetStatusCode()))
 			transaction.Finish()
 		}()
 	}

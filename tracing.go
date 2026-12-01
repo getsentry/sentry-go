@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/getsentry/sentry-go/attribute"
 	"github.com/getsentry/sentry-go/internal/debuglog"
 	"github.com/getsentry/sentry-go/report"
 )
@@ -270,6 +271,70 @@ func (s *Span) SetContext(key string, value Context) {
 		s.contexts = make(map[string]Context)
 	}
 	s.contexts[key] = value
+}
+
+// SetName sets the name of the span.
+func (s *Span) SetName(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.parent == nil {
+		s.Name = name
+	} else {
+		s.Description = name
+	}
+}
+
+// SetStatus sets the status of the span.
+func (s *Span) SetStatus(status SpanStatus) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Status = status
+}
+
+// The keys of the attributes that set the operation, the origin and, on a
+// root span, the source of the name.
+const (
+	attributeOp     = "sentry.op"
+	attributeOrigin = "sentry.origin"
+	attributeSource = "sentry.segment.name.source"
+)
+
+// SetAttributes sets attributes on the span. An attribute replaces an earlier
+// one with the same key.
+func (s *Span) SetAttributes(attrs ...attribute.Builder) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, attr := range attrs {
+		reserved := attr.Key == attributeOp || attr.Key == attributeOrigin || attr.Key == attributeSource
+		switch {
+		case attr.Value.Type() == attribute.INVALID, reserved && attr.Value.Type() != attribute.STRING:
+			debuglog.Printf("invalid attribute: %v", attr)
+		case attr.Key == attributeOp:
+			s.Op = attr.Value.AsString()
+		case attr.Key == attributeOrigin:
+			s.Origin = SpanOrigin(attr.Value.AsString())
+		case attr.Key == attributeSource:
+			if s.parent == nil {
+				s.Source = TransactionSource(attr.Value.AsString())
+			}
+		default:
+			if s.Data == nil {
+				s.Data = make(map[string]any)
+			}
+			s.Data[attr.Key] = attributeData(attr.Value)
+		}
+	}
+}
+
+// attributeData returns the value as transaction data. An integer is an int
+// where it fits, which is the type the integrations have always set.
+func attributeData(value attribute.Value) any {
+	if value.Type() == attribute.INT64 {
+		if i := value.AsInt64(); int64(int(i)) == i {
+			return int(i)
+		}
+	}
+	return value.AsInterface()
 }
 
 // IsTransaction checks if the given span is a transaction.
@@ -617,10 +682,10 @@ func (s *Span) toTransaction() *Transaction {
 	finished := make([]*TransactionSpan, 0, len(children))
 	for _, child := range children {
 		child.mu.RLock()
-		unfinished := child.EndTime.IsZero()
+		unfinished, op := child.EndTime.IsZero(), child.Op
 		child.mu.RUnlock()
 		if unfinished {
-			debuglog.Printf("Dropped unfinished span: Op=%q TraceID=%s SpanID=%s", child.Op, child.TraceID, child.SpanID)
+			debuglog.Printf("Dropped unfinished span: Op=%q TraceID=%s SpanID=%s", op, child.TraceID, child.SpanID)
 			continue
 		}
 		finished = append(finished, child.detached())
