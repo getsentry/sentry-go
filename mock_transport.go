@@ -82,7 +82,7 @@ func mockDecode[T any](raw []byte) T {
 func decodeMockEvent(item *protocol.EnvelopeItem) *Event {
 	event := &Event{}
 	switch item.Header.Type {
-	case protocol.EnvelopeItemTypeEvent, protocol.EnvelopeItemTypeTransaction:
+	case protocol.EnvelopeItemTypeEvent, protocol.EnvelopeItemTypeTransaction, protocol.EnvelopeItemTypeFeedback:
 		payload := mockDecode[struct {
 			Event
 			Spans []struct {

@@ -14,6 +14,8 @@ func (e *Event) DiscardCounts() telemetry.DiscardCounts {
 		counts = transactionDiscardCounts(uint64(len(e.Spans)))
 	case checkInType:
 		counts[ratelimit.CountMonitor] = 1
+	case feedbackType:
+		counts[ratelimit.CountFeedback] = 1
 	case logEvent.Type:
 		counts[ratelimit.CountLog] = 1
 	case traceMetricEvent.Type:

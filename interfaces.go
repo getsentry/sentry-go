@@ -19,6 +19,7 @@ import (
 const errorType = ""
 const transactionType = "transaction"
 const checkInType = "check_in"
+const feedbackType = "feedback"
 
 var logEvent = struct {
 	Type        string
@@ -460,6 +461,8 @@ func (e *Event) ToEnvelopeItem() (item *protocol.EnvelopeItem, err error) {
 		item = protocol.NewTransactionItem(eventBody)
 	case checkInType:
 		item = protocol.NewEnvelopeItem(protocol.EnvelopeItemTypeCheckIn, eventBody)
+	case feedbackType:
+		item = protocol.NewEnvelopeItem(protocol.EnvelopeItemTypeFeedback, eventBody)
 	case logEvent.Type:
 		item = protocol.NewLogItem(len(e.Logs), eventBody)
 	case traceMetricEvent.Type:
@@ -571,7 +574,7 @@ func (e *Event) defaultMarshalJSON() ([]byte, error) {
 		TransactionInfo json.RawMessage `json:"transaction_info,omitempty"`
 	}
 
-	x := errorEvent{event: (*event)(e)}
+	x := errorEvent{event: (*event)(e), Type: errorEventType(e.Type)}
 	return json.Marshal(x)
 }
 
@@ -624,7 +627,17 @@ func (e *Event) preSerializedMarshalJSON() ([]byte, error) {
 		Breadcrumbs: e.serializedBreadcrumbs,
 		Exception:   e.serializedException,
 		User:        e.serializedUser,
+		Type:        errorEventType(e.Type),
 	})
+}
+
+// errorEventType keeps "feedback" in the JSON of feedback events, which share the
+// error event encoding that otherwise omits the type.
+func errorEventType(eventType string) json.RawMessage {
+	if eventType == feedbackType {
+		return json.RawMessage(`"feedback"`)
+	}
+	return nil
 }
 
 func (e *Event) checkInMarshalJSON() ([]byte, error) {
@@ -662,6 +675,8 @@ func (e *Event) toCategory() ratelimit.Category {
 		return ratelimit.CategoryLog
 	case checkInType:
 		return ratelimit.CategoryMonitor
+	case feedbackType:
+		return ratelimit.CategoryFeedback
 	case traceMetricEvent.Type:
 		return ratelimit.CategoryTraceMetric
 	default:
