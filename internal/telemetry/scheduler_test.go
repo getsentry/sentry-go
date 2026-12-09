@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -443,5 +444,78 @@ func TestTelemetrySchedulerRecordsFullDiscardCountsOnEnvelopeError(t *testing.T)
 	}
 	if outcomes[ratelimit.CategorySpan] != 3 {
 		t.Fatalf("expected discarded span count to be recorded, got %d", outcomes[ratelimit.CategorySpan])
+	}
+}
+
+// blockingFlushTransport parks Stop's flush until the run goroutine is between
+// its cancellation check and cond.Wait.
+type blockingFlushTransport struct {
+	testutils.MockTelemetryTransport
+	flushing chan struct{}
+	release  chan struct{}
+}
+
+func (b *blockingFlushTransport) FlushWithContext(ctx context.Context) bool {
+	select {
+	case b.flushing <- struct{}{}:
+	default:
+	}
+	select {
+	case <-b.release:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// waitWindowCtx calls inWindow the first time Err returns nil while armed,
+// which is while run holds s.mu just before cond.Wait.
+type waitWindowCtx struct {
+	context.Context
+	armed    atomic.Bool
+	once     sync.Once
+	inWindow func()
+}
+
+func (c *waitWindowCtx) Err() error {
+	if err := c.Context.Err(); err != nil {
+		return err
+	}
+	if c.armed.Load() {
+		c.once.Do(c.inWindow)
+	}
+	return nil
+}
+
+func TestTelemetrySchedulerStopWakesRunInWaitWindow(t *testing.T) {
+	transport := &blockingFlushTransport{flushing: make(chan struct{}, 1), release: make(chan struct{})}
+	scheduler := NewScheduler(nil, transport, &protocol.Dsn{}, nil, nil)
+	ctx := &waitWindowCtx{Context: scheduler.ctx}
+	ctx.inWindow = func() {
+		close(transport.release)
+		// With the fix, Stop cannot cancel until run releases s.mu in
+		// cond.Wait. Without it, Stop cancels here and its broadcast is lost.
+		select {
+		case <-ctx.Done():
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	scheduler.ctx = ctx
+	scheduler.Start()
+
+	go scheduler.Stop(5 * time.Second)
+	<-transport.flushing
+	ctx.armed.Store(true)
+	scheduler.cond.Broadcast()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		scheduler.processingWg.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("run goroutine did not exit after Stop")
 	}
 }
