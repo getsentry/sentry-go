@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.50.1
+
+### Bug Fixes 🐛
+
+- (stacktrace) Use runtime.Frame stack traces as they are by @mokevnin and @giortzisg with @sentry-junior and @claude in [#1589](https://github.com/getsentry/sentry-go/pull/1589)
+- (telemetry) Don't lose Stop's wake-up in the scheduler by @giortzisg with @sentry-junior in [#1586](https://github.com/getsentry/sentry-go/pull/1586)
+
 ## 0.50.0
 
 ### Breaking Changes 🛠
