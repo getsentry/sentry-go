@@ -4,6 +4,7 @@ import (
 	"go/build"
 	"reflect"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 )
@@ -363,11 +364,81 @@ func shouldSkipFrame(module string) bool {
 }
 
 // On Windows, GOROOT has backslashes, but we want forward slashes.
-var goRoot = strings.ReplaceAll(build.Default.GOROOT, "\\", "/")
+var (
+	goRoot           = strings.ReplaceAll(build.Default.GOROOT, "\\", "/")
+	currentBuildInfo = readBuildModuleInfo()
+)
+
+type buildModuleInfo struct {
+	available      bool
+	mainPath       string
+	nonDotDepPaths []string
+}
+
+func readBuildModuleInfo() buildModuleInfo {
+	info, ok := debug.ReadBuildInfo()
+	if !ok || info.Main.Path == "" || info.Main.Path == "command-line-arguments" {
+		return buildModuleInfo{}
+	}
+	var nonDotDeps []string
+	for _, dep := range info.Deps {
+		if dep != nil && dep.Path != "" && !hasDomainDot(dep.Path) {
+			nonDotDeps = append(nonDotDeps, dep.Path)
+		}
+	}
+	return buildModuleInfo{
+		available:      true,
+		mainPath:       info.Main.Path,
+		nonDotDepPaths: nonDotDeps,
+	}
+}
+
+func hasDomainDot(path string) bool {
+	first, _, _ := strings.Cut(path, "/")
+	return strings.Contains(first, ".")
+}
+
+func matchesModulePath(pkg, modPath string) bool {
+	if modPath == "" {
+		return false
+	}
+	if pkg == modPath {
+		return true
+	}
+	if len(pkg) > len(modPath) && pkg[len(modPath)] == '/' && strings.HasPrefix(pkg, modPath) {
+		return true
+	}
+	return len(pkg) == len(modPath)+len("_test") && strings.HasPrefix(pkg, modPath) && strings.HasSuffix(pkg, "_test")
+}
+
+// isStdlibModule identifies Go standard library packages when module build info
+// is present, allowing classification even under -trimpath or empty GOROOT.
+func isStdlibModule(module string, bi buildModuleInfo) bool {
+	if !bi.available || module == "" || module == "main" || hasDomainDot(module) {
+		return false
+	}
+	if matchesModulePath(module, bi.mainPath) {
+		return false
+	}
+	for _, dep := range bi.nonDotDepPaths {
+		if matchesModulePath(module, dep) {
+			return false
+		}
+	}
+	return true
+}
 
 func setInAppFrame(frame *Frame) {
+	setInAppFrameWithInfo(frame, goRoot, currentBuildInfo)
+}
+
+func setInAppFrameWithInfo(frame *Frame, root string, bi buildModuleInfo) {
 	frame.InApp = true
-	if strings.HasPrefix(frame.AbsPath, goRoot) || strings.Contains(frame.Module, "vendor") ||
+	// Empty GOROOT (common in -trimpath builds without Go installed) would
+	// match every path if passed unchecked to strings.HasPrefix.
+	if (root != "" && strings.HasPrefix(frame.AbsPath, root)) ||
+		isStdlibModule(frame.Module, bi) ||
+		strings.Contains(frame.Module, "vendor") ||
 		strings.Contains(frame.Module, "third_party") {
 		frame.InApp = false
 	}
