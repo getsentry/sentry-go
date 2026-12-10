@@ -107,8 +107,12 @@ func (s *Scheduler) Stop(timeout time.Duration) {
 	s.finishOnce.Do(func() {
 		s.Flush(timeout)
 
+		// Cancel under s.mu so the broadcast cannot land between run's
+		// cancellation check and its cond.Wait.
+		s.mu.Lock()
 		s.cancel()
 		s.cond.Broadcast()
+		s.mu.Unlock()
 
 		done := make(chan struct{})
 		go func() {
