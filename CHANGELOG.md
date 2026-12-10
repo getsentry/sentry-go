@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.50.1
+
+### Bug Fixes 🐛
+
+#### Deps
+
+- Bump `golang.org/x/net` to v0.60.0, `klauspost/compress` to v1.20.2 and `andybalholm/brotli` to v1.2.7 for security fixes. The minimum supported Go version is now 1.26. by @giortzisg with @sentry-junior in [#1591](https://github.com/getsentry/sentry-go/pull/1591)
+  <!-- junior-request-attribution:start -->
+- via @giortzisg. by @giortzisg with @sentry-junior in [#1591](https://github.com/getsentry/sentry-go/pull/1591)
+  <!-- junior-request-attribution:end -->
+  <!-- junior-session-footer:start -->
+  <!-- junior-conversation-id:slack%3AC0CJ1AXGNF4%3A1796804381.863019 -->
+- -- by @giortzisg with @sentry-junior in [#1591](https://github.com/getsentry/sentry-go/pull/1591)
+- [View Session](https://junior-prod.sentry.dev/conversations/slack%3AC0CJ1AXGNF4%3A1796804381.863019) [[Sentry]](https://sentry.sentry.io/explore/conversations/slack%3AC0CJ1AXGNF4%3A1796804381.863019/?project=4510944073809921) by @giortzisg with @sentry-junior in [#1591](https://github.com/getsentry/sentry-go/pull/1591)
+  <!-- junior-session-footer:end -->
+
+#### Other
+
+- (stacktrace) Use runtime.Frame stack traces as they are by @mokevnin and @giortzisg with @sentry-junior and @claude in [#1589](https://github.com/getsentry/sentry-go/pull/1589)
+- (telemetry) Don't lose Stop's wake-up in the scheduler by @giortzisg with @sentry-junior in [#1586](https://github.com/getsentry/sentry-go/pull/1586)
+
 ## 0.50.0
 
 ### Breaking Changes 🛠
