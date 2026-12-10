@@ -34,3 +34,5 @@ jobs:
         with:
           version: ${{ github.event.inputs.version }}
           force: ${{ github.event.inputs.force }}
+          # Releases from this maintenance branch merge back into it, not master.
+          merge_target: 0.x
