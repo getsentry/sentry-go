@@ -151,6 +151,9 @@ type ClientOptions struct {
 	// BeforeSendTransaction is called before transaction events are sent to Sentry.
 	// Use it to mutate the transaction or return nil to discard the transaction.
 	BeforeSendTransaction func(event *Event, hint *EventHint) *Event
+	// BeforeSendFeedback is called before user feedback is sent to Sentry, since BeforeSend does not see it.
+	// Use it to mutate the feedback event or return nil to discard it.
+	BeforeSendFeedback func(event *Event, hint *EventHint) *Event
 	// Before breadcrumb add callback.
 	BeforeBreadcrumb func(breadcrumb *Breadcrumb, hint *BreadcrumbHint) *Breadcrumb
 	// BeforeSendMetric is called before metric events are sent to Sentry.
@@ -465,6 +468,7 @@ func (client *Client) setupTelemetryProcessor() {
 		buffers[ratelimit.CategoryError] = telemetry.NewRingBuffer[telemetry.Item](ratelimit.CategoryError, 100, telemetry.OverflowPolicyDropOldest, 1, 0, client.reports)
 		buffers[ratelimit.CategoryTransaction] = telemetry.NewRingBuffer[telemetry.Item](ratelimit.CategoryTransaction, 1000, telemetry.OverflowPolicyDropOldest, 1, 0, client.reports)
 		buffers[ratelimit.CategoryMonitor] = telemetry.NewRingBuffer[telemetry.Item](ratelimit.CategoryMonitor, 100, telemetry.OverflowPolicyDropOldest, 1, 0, client.reports)
+		buffers[ratelimit.CategoryFeedback] = telemetry.NewRingBuffer[telemetry.Item](ratelimit.CategoryFeedback, 100, telemetry.OverflowPolicyDropOldest, 1, 0, client.reports)
 	}
 
 	client.telemetryProcessor = telemetry.NewProcessor(buffers, client.Transport, client.dsn, client.sdkInfo, client.reports)
@@ -596,6 +600,21 @@ func (client *Client) CaptureCheckIn(
 		return nil
 	}
 	return &id
+}
+
+// CaptureFeedback captures user feedback using the scope carried by ctx.
+func (client *Client) CaptureFeedback(ctx context.Context, feedback *Feedback, options ...CaptureOption) *EventID {
+	if !client.IsEnabled() {
+		return nil
+	}
+	if feedback == nil {
+		debuglog.Println("CaptureFeedback called with nil feedback, nothing captured.")
+		return nil
+	}
+	event := NewEvent()
+	event.Type = feedbackType
+	event.Contexts["feedback"] = feedback.toContext()
+	return client.capture(ctx, event, resolveCaptureOptions(ctx, options...))
 }
 
 // CaptureEvent captures an event using the scope carried by ctx.
@@ -802,8 +821,8 @@ func (client *Client) GetSDKIdentifier() string {
 func (client *Client) capture(ctx context.Context, event *Event, opts captureOptions) *EventID {
 	// Transactions are sampled by options.TracesSampleRate or
 	// options.TracesSampler when they are started. Other events
-	// (errors, messages) are sampled here. Does not apply to check-ins.
-	if event.Type != transactionType && event.Type != checkInType && !sample(client.options.SampleRate) {
+	// (errors, messages) are sampled here. Does not apply to check-ins or feedback.
+	if event.Type != transactionType && event.Type != checkInType && event.Type != feedbackType && !sample(client.options.SampleRate) {
 		debuglog.Println("Event dropped due to SampleRate hit.")
 		event.DiscardCounts().Record(client.reports, report.ReasonSampleRate)
 		return nil
@@ -831,6 +850,15 @@ func (client *Client) capture(ctx context.Context, event *Event, opts captureOpt
 				client.reports.Record(report.ReasonBeforeSend, ratelimit.CategorySpan, uint64(droppedSpans))
 			}
 		}
+	case feedbackType:
+		if client.options.BeforeSendFeedback != nil {
+			counts := event.DiscardCounts()
+			if event = client.options.BeforeSendFeedback(event, hint); event == nil {
+				debuglog.Println("Feedback dropped due to BeforeSendFeedback callback.")
+				counts.Record(client.reports, report.ReasonBeforeSend)
+				return nil
+			}
+		}
 	case checkInType: // not a default case, since we shouldn't apply BeforeSend on check-in events
 	default:
 		if client.options.BeforeSend != nil {
@@ -848,7 +876,7 @@ func (client *Client) capture(ctx context.Context, event *Event, opts captureOpt
 		return nil
 	}
 
-	if scope != nil && event.Type != transactionType && event.Type != checkInType {
+	if scope != nil && event.Type != transactionType && event.Type != checkInType && event.Type != feedbackType {
 		scope.setLastEventID(event.EventID)
 	}
 	return &event.EventID
