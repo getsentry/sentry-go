@@ -10,4 +10,4 @@ require (
 	github.com/labstack/echo/v5 v5.4.1
 )
 
-require golang.org/x/net v0.60.0 // indirect
+require golang.org/x/net v0.64.0 // indirect
