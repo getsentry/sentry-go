@@ -249,6 +249,7 @@ type Transport interface {
 | `Event.Logs` and `Event.Metrics` | Removed; logs and metrics are no longer events |
 | `GetCategory` and `MakeSerializationSafe` on `Log` and `Metric` | Removed; they were SDK internals |
 | `WithAttributes(...)` returning a `MeterOption` | `MeterOption` is sealed, and `WithAttributes` returns an `AttributesOption`, which is still a `MeterOption` |
+| `Logger.Fatal()` exiting the process, `Logger.Panic()`, `Logger.LFatal()` | `Fatal()` only sets the level; `Panic` and `LFatal` are removed. Call `os.Exit` or `panic` yourself after `sentry.Flush` |
 
 </details>
 
