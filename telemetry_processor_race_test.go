@@ -84,6 +84,7 @@ func TestTelemetryProcessorRaceSpans(t *testing.T) {
 			for i := range numTransactions {
 				root := StartTransaction(ctx, fmt.Sprintf("tx %d", i))
 				root.SetTag("initial", "value")
+				root.SetData("initial", "value")
 				nested := []string{"initial"}
 				children := make([]*Span, 0, numChildren)
 				for c := range numChildren {
@@ -117,6 +118,7 @@ func TestTelemetryProcessorRaceSpans(t *testing.T) {
 						tx.Tags[key] = "value"
 						tx.Contexts[key] = Context{}
 						tx.Request.Headers[key] = "value"
+						tx.Trace.Data[key] = j
 					}
 				}(i)
 			}
