@@ -33,8 +33,11 @@ type replaceAttrFn = func(groups []string, a slog.Attr) slog.Attr
 func replaceAttrs(fn replaceAttrFn, groups []string, attrs ...slog.Attr) []slog.Attr {
 	for i := range attrs {
 		attr := attrs[i]
-		value := attr.Value.Resolve()
-		attr.Value = value
+		value := attr.Value
+		if value.Kind() == slog.KindLogValuer {
+			value = value.Resolve()
+			attr.Value = value
+		}
 		switch {
 		case value.Kind() == slog.KindGroup:
 			groupAttrs := slices.Clone(value.Group())

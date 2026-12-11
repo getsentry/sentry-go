@@ -26,7 +26,10 @@ type uint64LogEntry interface {
 
 func slogAttrToLogEntry(logEntry sentry.LogEntry, group string, a slog.Attr) sentry.LogEntry {
 	key := group + a.Key
-	val := a.Value.Resolve()
+	val := a.Value
+	if val.Kind() == slog.KindLogValuer {
+		val = val.Resolve()
+	}
 	switch val.Kind() {
 	case slog.KindAny:
 		return logEntry.String(key, fmt.Sprintf("%+v", val.Any()))
