@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"math"
 	"net/http/httptest"
 	"path/filepath"
@@ -209,6 +210,48 @@ func TestCaptureAddsModules(t *testing.T) {
 		f.Flush()
 		if events := f.Events(); len(events) != 1 || len(events[0].Modules) == 0 {
 			t.Errorf("sent events have no modules: %+v", events)
+		}
+	})
+}
+
+func TestMaxErrorDepth(t *testing.T) {
+	t.Parallel()
+	sentrytest.Run(t, func(t *testing.T, f *sentrytest.Fixture) {
+		err := errors.New("1")
+		for i := 2; i <= 5; i++ {
+			err = fmt.Errorf("%d: %w", i, err)
+		}
+		sentry.CaptureError(f.Context, err)
+		f.Flush()
+		if events := f.Events(); len(events) != 1 || len(events[0].Exception) != 3 {
+			t.Errorf("got %+v, want 1 event with 3 exceptions", events)
+		}
+	}, sentrytest.WithClientOptions(sentry.ClientOptions{MaxErrorDepth: 3}))
+}
+
+func TestFlushSendsAtMost100LogsPerEnvelope(t *testing.T) {
+	t.Parallel()
+	sentrytest.Run(t, func(t *testing.T, f *sentrytest.Fixture) {
+		logger := sentry.NewLogger(f.Context)
+		for range 250 {
+			logger.Info().Emit("log")
+		}
+		f.Client.Flush(f.Context)
+		total := 0
+		for _, envelope := range f.Envelopes() {
+			logs := 0
+			for _, item := range envelope.Items {
+				if item.Header.Type == protocol.EnvelopeItemTypeLog {
+					logs += *item.Header.ItemCount
+				}
+			}
+			total += logs
+			if logs > 100 {
+				t.Errorf("envelope carries %d logs, want at most 100", logs)
+			}
+		}
+		if total != 250 {
+			t.Errorf("sent %d logs, want 250", total)
 		}
 	})
 }
