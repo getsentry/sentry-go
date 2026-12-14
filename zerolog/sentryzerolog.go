@@ -41,12 +41,8 @@ var (
 // the expected datatype, it will be converted from a generic field, into Sentry
 // metadata.
 const (
-	// FieldRequest holds an *http.Request.
-	FieldRequest = "request"
 	// FieldUser holds a User or *User value.
 	FieldUser = "user"
-	// FieldTransaction holds a transaction ID as a string.
-	FieldTransaction = "transaction"
 	// FieldFingerprint holds a string slice ([]string), used to dictate the
 	// grouping of this event.
 	FieldFingerprint = "fingerprint"
@@ -255,8 +251,6 @@ func parseLogEvent(data []byte) (*sentry.Event, bool) {
 			} else {
 				event.User = user
 			}
-		case FieldTransaction:
-			event.Transaction = stringValue(value, dataType)
 		case FieldFingerprint:
 			var fp []string
 			err := json.Unmarshal(value, &fp)

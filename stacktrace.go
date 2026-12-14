@@ -19,8 +19,7 @@ const unknown string = "unknown"
 
 // Stacktrace holds information about the frames of the stack.
 type Stacktrace struct {
-	Frames        []Frame `json:"frames,omitempty"`
-	FramesOmitted []uint  `json:"frames_omitted,omitempty"`
+	Frames []Frame `json:"frames,omitempty"`
 }
 
 // NewStacktrace creates a stacktrace using runtime.Callers.

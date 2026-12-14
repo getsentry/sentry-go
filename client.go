@@ -346,6 +346,7 @@ var noopClient = &Client{
 		MaxErrorDepth:          maxErrorDepth,
 		MaxSpans:               defaultMaxSpans,
 		TraceIgnoreStatusCodes: [][]int{{404}},
+		DataCollection:         &DataCollection{},
 	},
 	sdkIdentifier: sdkIdentifier,
 	sdkVersion:    SDKVersion,

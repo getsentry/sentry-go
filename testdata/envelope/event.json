@@ -118,7 +118,6 @@
           "tag": "value"
         },
         "timestamp": "volatile",
-        "transaction": "GET /orders/:id",
         "user": {
           "data": {
             "plan": "pro"

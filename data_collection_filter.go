@@ -76,21 +76,16 @@ func (dc DataCollection) FilterResponseHeaders(headers map[string]string) map[st
 }
 
 // CollectHTTPBody reports whether the given body type should be collected.
-func (dc *DataCollection) CollectHTTPBody(bt BodyType) bool {
-	if dc == nil || dc.HTTPBodies == nil {
+func (dc DataCollection) CollectHTTPBody(bt BodyType) bool {
+	if dc.HTTPBodies == nil {
 		return true
 	}
 	return slices.Contains(dc.HTTPBodies, bt)
 }
 
 // CollectCookies reports whether cookies should be collected.
-func (dc *DataCollection) CollectCookies() bool {
-	return dc == nil || dc.Cookies == nil || dc.Cookies.Mode != CollectionOff
-}
-
-// CollectQueryParams reports whether query parameters should be collected.
-func (dc DataCollection) CollectQueryParams() bool {
-	return dc.URLQueryParams == nil || dc.URLQueryParams.Mode != CollectionOff
+func (dc DataCollection) CollectCookies() bool {
+	return dc.Cookies == nil || dc.Cookies.Mode != CollectionOff
 }
 
 // FilterQueryString applies the configured query-parameter collection behavior.

@@ -359,7 +359,6 @@ type Event struct {
 	Threads     []Thread           `json:"threads,omitempty"`
 	Tags        map[string]string  `json:"tags,omitempty"`
 	Timestamp   time.Time          `json:"timestamp,omitzero"`
-	Transaction string             `json:"transaction,omitempty"`
 	User        User               `json:"user,omitzero"`
 	Logger      string             `json:"logger,omitempty"`
 	Modules     map[string]string  `json:"modules,omitempty"`
@@ -491,7 +490,7 @@ func newTransactionItem(tx *Transaction, dsc map[string]string, spansShared bool
 	if item.Contexts == nil {
 		item.Contexts = make(map[string]Context, 1)
 	}
-	item.Contexts[traceContextKey] = item.Trace.Map()
+	item.Contexts[traceContextKey] = item.Trace.contextMap()
 	return item
 }
 
@@ -523,7 +522,6 @@ type EventHint struct {
 	RecoveredPanic any
 	Context        context.Context
 	Request        *http.Request
-	Response       *http.Response
 }
 
 type Log struct {
@@ -544,7 +542,6 @@ func (l logItem) GetCategory() ratelimit.Category { return ratelimit.CategoryLog
 type MetricType string
 
 const (
-	MetricTypeInvalid      MetricType = ""
 	MetricTypeCounter      MetricType = "counter"
 	MetricTypeGauge        MetricType = "gauge"
 	MetricTypeDistribution MetricType = "distribution"
@@ -713,7 +710,7 @@ func (s *Stacktrace) owned() *Stacktrace {
 	if s == nil {
 		return nil
 	}
-	owned := &Stacktrace{Frames: slices.Clone(s.Frames), FramesOmitted: slices.Clone(s.FramesOmitted)}
+	owned := &Stacktrace{Frames: slices.Clone(s.Frames)}
 	for i := range owned.Frames {
 		frame := &owned.Frames[i]
 		frame.PreContext = slices.Clone(frame.PreContext)

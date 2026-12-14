@@ -29,7 +29,7 @@ func TestPropagationContextMarshalJSON(t *testing.T) {
 func TestPropagationContextMap(t *testing.T) {
 	p := NewPropagationContext()
 	assertEqual(t,
-		p.Map(),
+		p.contextMap(),
 		map[string]any{
 			"trace_id": p.TraceID,
 			"span_id":  p.SpanID,
@@ -38,7 +38,7 @@ func TestPropagationContextMap(t *testing.T) {
 
 	p.ParentSpanID = SpanIDFromHex("b72fa28504b07285")
 	assertEqual(t,
-		p.Map(),
+		p.contextMap(),
 		map[string]any{
 			"trace_id":       p.TraceID,
 			"span_id":        p.SpanID,
