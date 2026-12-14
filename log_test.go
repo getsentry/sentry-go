@@ -66,18 +66,18 @@ func setupMockTransport() (context.Context, *MockTransport) {
 
 func Test_sentryLogger_MethodsWithFormat(t *testing.T) {
 	attrs := map[string]attribute.Value{
-		"sentry.release":              attribute.StringValue("v1.2.3"),
-		"sentry.environment":          attribute.StringValue("testing"),
-		"sentry.server.address":       attribute.StringValue("test-server"),
-		"sentry.sdk.name":             attribute.StringValue("sentry.go"),
-		"sentry.sdk.version":          attribute.StringValue("0.10.0"),
-		"sentry.message.template":     attribute.StringValue("param matching: %v and %v"),
-		"sentry.message.parameters.0": attribute.StringValue("param1"),
-		"sentry.message.parameters.1": attribute.StringValue("param2"),
-		"key.int":                     attribute.Int64Value(42),
-		"key.float":                   attribute.Float64Value(42.2),
-		"key.bool":                    attribute.BoolValue(true),
-		"key.string":                  attribute.StringValue("str"),
+		"sentry.release":             attribute.StringValue("v1.2.3"),
+		"sentry.environment":         attribute.StringValue("testing"),
+		"server.address":             attribute.StringValue("test-server"),
+		"sentry.sdk.name":            attribute.StringValue("sentry.go"),
+		"sentry.sdk.version":         attribute.StringValue("0.10.0"),
+		"sentry.message.template":    attribute.StringValue("param matching: %v and %v"),
+		"sentry.message.parameter.0": attribute.StringValue("param1"),
+		"sentry.message.parameter.1": attribute.StringValue("param2"),
+		"key.int":                    attribute.Int64Value(42),
+		"key.float":                  attribute.Float64Value(42.2),
+		"key.bool":                   attribute.BoolValue(true),
+		"key.string":                 attribute.StringValue("str"),
 	}
 
 	tests := []struct {
@@ -247,11 +247,11 @@ func Test_sentryLogger_MethodsWithFormat(t *testing.T) {
 func Test_sentryLogger_Write(t *testing.T) {
 	msg := []byte("message from writer\n")
 	attrs := map[string]attribute.Value{
-		"sentry.release":        attribute.StringValue("v1.2.3"),
-		"sentry.environment":    attribute.StringValue("testing"),
-		"sentry.server.address": attribute.StringValue("test-server"),
-		"sentry.sdk.name":       attribute.StringValue("sentry.go"),
-		"sentry.sdk.version":    attribute.StringValue("0.10.0"),
+		"sentry.release":     attribute.StringValue("v1.2.3"),
+		"sentry.environment": attribute.StringValue("testing"),
+		"server.address":     attribute.StringValue("test-server"),
+		"sentry.sdk.name":    attribute.StringValue("sentry.go"),
+		"sentry.sdk.version": attribute.StringValue("0.10.0"),
 	}
 	wantLogs := []Log{
 		{

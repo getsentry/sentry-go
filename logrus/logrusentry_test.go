@@ -201,7 +201,7 @@ func TestLogHookFireWithDifferentDataTypes(t *testing.T) {
 	if diff := cmp.Diff(wantAttrs, got[0].Logs[0].Attributes,
 		cmp.AllowUnexported(attribute.Value{}),
 		cmpopts.IgnoreMapEntries(func(k string, _ attribute.Value) bool {
-			return k == "sentry.sdk.name" || k == "sentry.release" || k == "sentry.sdk.version" || k == "sentry.server.address"
+			return k == "sentry.sdk.name" || k == "sentry.release" || k == "sentry.sdk.version" || k == "server.address"
 		}),
 	); diff != "" {
 		t.Errorf("Attributes mismatch (-want +got):\n%s", diff)

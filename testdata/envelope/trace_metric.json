@@ -47,7 +47,7 @@
                 "value": "sentry.go"
               },
               "sentry.sdk.version": "volatile",
-              "sentry.server.address": {
+              "server.address": {
                 "type": "string",
                 "value": "golden"
               },

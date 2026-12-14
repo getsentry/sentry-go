@@ -715,7 +715,7 @@ func mergeScopeAttributes(
 	}
 	setString("sentry.release", client.options.Release)
 	setString("sentry.environment", client.options.Environment)
-	setString("sentry.server.address", serverAddress)
+	setString("server.address", serverAddress)
 	setString("sentry.sdk.name", sdkName)
 	setString("sentry.sdk.version", client.sdkVersion)
 	user := global.user
