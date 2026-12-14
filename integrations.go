@@ -1,6 +1,7 @@
 package sentry
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -24,13 +25,14 @@ func (mi *modulesIntegration) Name() string {
 }
 
 func (mi *modulesIntegration) SetupOnce(client *Client) {
-	client.modules = sync.OnceValue(func() map[string]string {
+	client.modules = sync.OnceValue(func() []byte {
 		info, ok := debug.ReadBuildInfo()
 		if !ok {
 			debuglog.Print("The Modules integration is not available in binaries built without module support.")
 			return nil
 		}
-		return extractModules(info)
+		encoded, _ := json.Marshal(extractModules(info))
+		return encoded
 	})
 }
 
