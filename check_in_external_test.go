@@ -14,7 +14,7 @@ import (
 	"github.com/getsentry/sentry-go/internal/sentrytest"
 )
 
-func checkInEvents(t *testing.T, f *sentrytest.Fixture) []*sentry.MockCheckIn {
+func checkInEvents(t *testing.T, f *sentrytest.Fixture) []*sentrytest.CheckIn {
 	t.Helper()
 	f.Flush()
 	return f.Transport.CheckIns()

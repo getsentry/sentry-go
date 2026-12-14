@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/internal/sentrytest"
 	"github.com/getsentry/sentry-go/internal/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -159,10 +160,10 @@ func customAttrFromContext(context.Context) []slog.Attr {
 	return []slog.Attr{slog.String("custom", "attr")}
 }
 
-func newMockTransport(t *testing.T) (context.Context, *sentry.MockTransport) {
+func newMockTransport(t *testing.T) (context.Context, *sentrytest.Transport) {
 	t.Helper()
 	ctx := context.Background()
-	mockTransport := &sentry.MockTransport{}
+	mockTransport := &sentrytest.Transport{}
 	mockClient, err := sentry.NewClient(sentry.ClientOptions{
 		Dsn:       "https://public@example.com/1",
 		Transport: mockTransport,

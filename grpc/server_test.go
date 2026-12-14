@@ -27,7 +27,7 @@ type stubServerStream struct {
 func (s *stubServerStream) Context() context.Context { return s.ctx }
 
 type flushCountingTransport struct {
-	sentry.MockTransport
+	sentrytest.Transport
 	flushes atomic.Int32
 }
 

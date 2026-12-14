@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/internal/sentrytest"
 	"github.com/getsentry/sentry-go/internal/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,9 +14,9 @@ import (
 	"go.uber.org/zap/zapcore"
 )
 
-func newMockTransport() (context.Context, *sentry.MockTransport) {
+func newMockTransport() (context.Context, *sentrytest.Transport) {
 	ctx := context.Background()
-	mockTransport := &sentry.MockTransport{}
+	mockTransport := &sentrytest.Transport{}
 	mockClient, _ := sentry.NewClient(sentry.ClientOptions{
 		Dsn:       "https://public@example.com/1",
 		Transport: mockTransport,
