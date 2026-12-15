@@ -64,6 +64,12 @@ func CaptureCheckIn(ctx context.Context, checkIn *CheckIn, monitorConfig *Monito
 	return ClientFromContext(ctx).CaptureCheckIn(ctx, checkIn, monitorConfig)
 }
 
+// CaptureFeedback captures user feedback using the scope and client carried by
+// ctx.
+func CaptureFeedback(ctx context.Context, feedback *Feedback, options ...CaptureOption) EventID {
+	return ClientFromContext(ctx).CaptureFeedback(ctx, feedback, options...)
+}
+
 // WithMonitor runs fn and reports its outcome as check-ins for the cron
 // monitor identified by monitorSlug, using the scope and client carried by ctx.
 // fn receives a context with its own scope.

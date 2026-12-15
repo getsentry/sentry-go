@@ -149,6 +149,7 @@ func TestClientReports_Integration(t *testing.T) {
 					tx.Spans = nil
 					return nil
 				},
+				BeforeSendFeedback: func(*Event, *EventHint) *Event { return nil },
 				BeforeSendLog: func(log *Log) *Log {
 					logSize = byteSize(len(log.Body), log.Attributes)
 					log.Attributes = nil
@@ -176,13 +177,15 @@ func TestClientReports_Integration(t *testing.T) {
 			NewMeter(ctx).Count("drop-me", 1)
 			processorCtx, processorScope := WithScope(ctx)
 			processorScope.AddEventProcessor(func(event *Event, _ *EventHint) *Event {
-				if event.Message == "processor-drop" {
+				if event.Message == "processor-drop" || event.Contexts["feedback"]["message"] == "processor-drop" {
 					event.Attachments = nil
 					return nil
 				}
 				return event
 			})
 			c.CaptureEvent(processorCtx, &Event{Message: "processor-drop", Attachments: []*Attachment{{Payload: []byte("abc")}}})
+			c.CaptureFeedback(ctx, &Feedback{Message: "drop-me"})
+			c.CaptureFeedback(processorCtx, &Feedback{Message: "processor-drop"})
 			if !tt.reportOnly {
 				c.CaptureMessage(ctx, "hi")
 			}
@@ -230,6 +233,8 @@ func TestClientReports_Integration(t *testing.T) {
 				{Reason: report.ReasonBeforeSend, Category: ratelimit.CategoryTraceMetricByte, Quantity: metricSize},
 				{Reason: report.ReasonEventProcessor, Category: ratelimit.CategoryError, Quantity: 1},
 				{Reason: report.ReasonEventProcessor, Category: ratelimit.CategoryAttachment, Quantity: 3},
+				{Reason: report.ReasonBeforeSend, Category: ratelimit.CategoryFeedback, Quantity: 1},
+				{Reason: report.ReasonEventProcessor, Category: ratelimit.CategoryFeedback, Quantity: 1},
 			}
 			require.ElementsMatch(t, want, got.DiscardedEvents)
 			if tt.status == http.StatusOK {
@@ -280,6 +285,10 @@ func TestClientReports_DiscardCounts(t *testing.T) {
 			Attachments: []*Attachment{{Payload: []byte("abc")}, {Payload: []byte("de")}},
 			sdkMetaData: sdkMetaData{scopeAttachments: []*Attachment{{Payload: []byte("scope")}}},
 		}}, telemetry.DiscardCounts{ratelimit.CountError: 1, ratelimit.CountAttachment: 10}},
+		{"feedback with attachments", feedbackItem{&Event{
+			Attachments: []*Attachment{{Payload: []byte("abc")}},
+			sdkMetaData: sdkMetaData{feedback: true},
+		}}, telemetry.DiscardCounts{ratelimit.CountFeedback: 1, ratelimit.CountAttachment: 3}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

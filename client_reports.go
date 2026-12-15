@@ -10,7 +10,12 @@ import (
 func (e eventItem) DiscardCounts() telemetry.DiscardCounts { return e.discardCounts() }
 
 func (e *Event) discardCounts() telemetry.DiscardCounts {
-	counts := telemetry.DiscardCounts{ratelimit.CountError: 1}
+	var counts telemetry.DiscardCounts
+	if e.sdkMetaData.feedback {
+		counts[ratelimit.CountFeedback] = 1
+	} else {
+		counts[ratelimit.CountError] = 1
+	}
 	for _, attachments := range [][]*Attachment{e.sdkMetaData.scopeAttachments, e.Attachments} {
 		for _, attachment := range attachments {
 			counts[ratelimit.CountAttachment] += uint64(len(attachment.Payload))
@@ -35,6 +40,9 @@ func transactionDiscardCounts(spans uint64) telemetry.DiscardCounts {
 func (c *checkInItem) DiscardCounts() telemetry.DiscardCounts {
 	return telemetry.DiscardCounts{ratelimit.CountMonitor: 1}
 }
+
+// DiscardCounts returns client report counts for dropped feedback.
+func (f feedbackItem) DiscardCounts() telemetry.DiscardCounts { return f.discardCounts() }
 
 // DiscardCounts returns client report counts for a dropped log.
 func (l logItem) DiscardCounts() telemetry.DiscardCounts { return l.discardCounts() }
