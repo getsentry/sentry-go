@@ -1453,7 +1453,7 @@ func TestRecover(t *testing.T) {
 						Stacktrace: &Stacktrace{},
 						Mechanism: &Mechanism{
 							Type:    MechanismTypeGeneric,
-							Handled: new(true),
+							Handled: new(false),
 						},
 					},
 				},

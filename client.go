@@ -652,6 +652,10 @@ func (client *Client) capturePanic(ctx context.Context, recovered any, options .
 		event = client.eventFromMessage(fmt.Sprintf("%#v", recovered))
 	}
 	opts.defaultLevel = LevelFatal
+	// A recovered panic was not handled by the user.
+	if opts.mechanism == nil {
+		opts.mechanism = &Mechanism{Type: MechanismTypeGeneric, Handled: new(false)}
+	}
 	return client.capture(ctx, event, opts)
 }
 
