@@ -513,9 +513,9 @@ func TestSentryHandlerLogValuer(t *testing.T) {
 		slog.Any("nested", chainedLogValuer{inner: testLogValuer{name: "alice"}}),
 		slog.Any("nil_ptr", nilValuer),
 	)
-	require.True(t, sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout()))
+	require.True(t, testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout()))
 
-	gotEvents := mockTransport.Events()
+	gotEvents := mockTransport.LogBatches()
 	require.Len(t, gotEvents, 1)
 	require.Len(t, gotEvents[0].Logs, 1)
 
