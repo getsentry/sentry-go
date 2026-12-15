@@ -38,7 +38,7 @@
                 "type": "string",
                 "value": "test"
               },
-              "sentry.message.parameters.0": {
+              "sentry.message.parameter.0": {
                 "type": "string",
                 "value": "world"
               },
@@ -55,7 +55,7 @@
                 "value": "sentry.go"
               },
               "sentry.sdk.version": "volatile",
-              "sentry.server.address": {
+              "server.address": {
                 "type": "string",
                 "value": "golden"
               },

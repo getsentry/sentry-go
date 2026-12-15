@@ -32,11 +32,11 @@ func setupMetricsTest() (context.Context, *MockTransport) {
 
 func Test_sentryMeter_Methods(t *testing.T) {
 	attrs := map[string]attribute.Value{
-		"sentry.release":        attribute.StringValue("v1.2.3"),
-		"sentry.environment":    attribute.StringValue("testing"),
-		"sentry.server.address": attribute.StringValue("test-server"),
-		"sentry.sdk.name":       attribute.StringValue("sentry.go"),
-		"sentry.sdk.version":    attribute.StringValue("0.10.0"),
+		"sentry.release":     attribute.StringValue("v1.2.3"),
+		"sentry.environment": attribute.StringValue("testing"),
+		"server.address":     attribute.StringValue("test-server"),
+		"sentry.sdk.name":    attribute.StringValue("sentry.go"),
+		"sentry.sdk.version": attribute.StringValue("0.10.0"),
 	}
 
 	tests := []struct {

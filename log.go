@@ -99,7 +99,7 @@ func (l *sentryLogger) log(ctx context.Context, level LogLevel, severity int, me
 	if format && len(args) > 0 {
 		attrs["sentry.message.template"] = attribute.StringValue(message)
 		for i, p := range args {
-			attrs[fmt.Sprintf("sentry.message.parameters.%d", i)] = attribute.StringValue(fmt.Sprintf("%+v", p))
+			attrs[fmt.Sprintf("sentry.message.parameter.%d", i)] = attribute.StringValue(fmt.Sprintf("%+v", p))
 		}
 	}
 

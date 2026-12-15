@@ -17,6 +17,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/getsentry/sentry-go"
@@ -99,7 +100,9 @@ func (s *SentryRoundTripper) RoundTrip(request *http.Request) (*http.Response, e
 	}
 	span.SetData("http.request.method", request.Method)
 	span.SetData("server.address", request.URL.Hostname())
-	span.SetData("server.port", request.URL.Port())
+	if port, err := strconv.Atoi(request.URL.Port()); err == nil {
+		span.SetData("server.port", port)
+	}
 	for key, value := range filterOutgoingRequestHeaders(dc, request.Header) {
 		span.SetData("http.request.header."+strings.ToLower(key), value)
 	}
@@ -121,7 +124,7 @@ func (s *SentryRoundTripper) RoundTrip(request *http.Request) (*http.Response, e
 
 	response, err := s.originalRoundTripper.RoundTrip(request)
 	if requestBody != nil && !requestBody.Overflow() && requestBody.Len() > 0 {
-		span.SetData("http.request.body", dc.FilterHTTPBody(requestBody.Bytes(), request.Header.Get("Content-Type")))
+		span.SetData("http.request.body.data", dc.FilterHTTPBody(requestBody.Bytes(), request.Header.Get("Content-Type")))
 	}
 	if err != nil {
 		span.Status = sentry.SpanStatusInternalError
