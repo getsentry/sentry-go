@@ -131,7 +131,7 @@ func (h *handler) handle(ctx *fiber.Ctx) error {
 
 func (h *handler) recoverWithSentry(requestCtx context.Context) {
 	if err := recover(); err != nil {
-		eventID := sentry.Recover(requestCtx, err, sentry.WithMechanism("auto.http.go.fiber", false))
+		eventID := sentry.Recover(requestCtx, err, sentry.WithMechanism(sentry.SpanOriginFiber, false))
 		if eventID != "" && h.waitForDelivery {
 			util.FlushWithTimeout(sentry.ClientFromContext(requestCtx), h.timeout)
 		}

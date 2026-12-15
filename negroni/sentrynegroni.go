@@ -88,7 +88,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.Ha
 func (h *handler) recoverWithSentry(r *http.Request) {
 	if err := recover(); err != nil {
 		ctx := r.Context()
-		eventID := sentry.Recover(ctx, err, sentry.WithMechanism("auto.http.go.negroni", false))
+		eventID := sentry.Recover(ctx, err, sentry.WithMechanism(sentry.SpanOriginNegroni, false))
 		if eventID != "" && h.waitForDelivery {
 			util.FlushWithTimeout(sentry.ClientFromContext(ctx), h.timeout)
 		}
@@ -104,5 +104,5 @@ func PanicHandlerFunc(info *negroni.PanicInformation) {
 	ctx, scope := sentry.WithScope(info.Request.Context())
 	request := info.Request.WithContext(ctx)
 	scope.SetRequest(request)
-	sentry.Recover(ctx, info.RecoveredPanic, sentry.WithMechanism("auto.http.go.negroni", false))
+	sentry.Recover(ctx, info.RecoveredPanic, sentry.WithMechanism(sentry.SpanOriginNegroni, false))
 }

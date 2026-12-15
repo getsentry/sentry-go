@@ -128,7 +128,7 @@ func (h *handler) handle(next echo.HandlerFunc) echo.HandlerFunc {
 func (h *handler) recoverWithSentry(r *http.Request) {
 	if err := recover(); err != nil {
 		ctx := r.Context()
-		eventID := sentry.Recover(ctx, err, sentry.WithMechanism("auto.http.go.echo", false))
+		eventID := sentry.Recover(ctx, err, sentry.WithMechanism(sentry.SpanOriginEcho, false))
 		if eventID != "" && h.waitForDelivery {
 			util.FlushWithTimeout(sentry.ClientFromContext(ctx), h.timeout)
 		}
