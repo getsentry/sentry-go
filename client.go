@@ -643,13 +643,10 @@ func (client *Client) capturePanic(ctx context.Context, recovered any, options .
 	}
 
 	var event *Event
-	switch recovered := recovered.(type) {
-	case error:
-		event = client.eventFromException(recovered)
-	case string:
-		event = client.eventFromMessage(recovered)
-	default:
-		event = client.eventFromMessage(fmt.Sprintf("%#v", recovered))
+	if err, ok := recovered.(error); ok {
+		event = client.eventFromException(err)
+	} else {
+		event = eventFromPanicValue(recovered)
 	}
 	opts.defaultLevel = LevelFatal
 	// A recovered panic was not handled by the user.
@@ -702,6 +699,22 @@ func (client *Client) eventFromMessage(message string) *Event {
 		}}
 	}
 
+	return event
+}
+
+// eventFromPanicValue reports a panic value that is not an error as an
+// exception, so that the event can carry a mechanism.
+func eventFromPanicValue(recovered any) *Event {
+	value, ok := recovered.(string)
+	if !ok {
+		value = fmt.Sprintf("%#v", recovered)
+	}
+	event := NewEvent()
+	event.Exception = []Exception{{
+		Type:       "panic",
+		Value:      value,
+		Stacktrace: NewStacktrace(),
+	}}
 	return event
 }
 

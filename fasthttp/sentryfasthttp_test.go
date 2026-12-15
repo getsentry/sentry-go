@@ -45,8 +45,14 @@ func TestIntegration(t *testing.T) {
 			},
 			WantStatus: 200,
 			WantEvent: &sentry.Event{
-				Level:   sentry.LevelFatal,
-				Message: "test",
+				Level: sentry.LevelFatal,
+				Exception: []sentry.Exception{
+					{
+						Type:      "panic",
+						Value:     "test",
+						Mechanism: &sentry.Mechanism{Type: "generic", Handled: new(false)},
+					},
+				},
 				Request: &sentry.Request{
 					URL:    "http://example.com/panic",
 					Method: http.MethodGet,
