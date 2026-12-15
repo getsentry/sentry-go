@@ -50,6 +50,27 @@ func TestTransactionSpanMarshalJSON(t *testing.T) {
 	testMarshalJSONOmitEmptyParentSpanID(t, s)
 }
 
+func TestSpanJSONRoundTrip(t *testing.T) {
+	want := &Span{
+		TraceID:      TraceIDFromHex("0123456789abcdef0123456789abcdef"),
+		SpanID:       SpanIDFromHex("0123456789abcdef"),
+		ParentSpanID: SpanIDFromHex("fedcba9876543210"),
+		Op:           "db.query",
+		Status:       SpanStatusOK,
+	}
+	b, err := json.Marshal(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got Span
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	if diff := cmp.Diff(want, &got, cmpopts.IgnoreUnexported(Span{})); diff != "" {
+		t.Errorf("Span mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestSpanStatusMarshalJSON(t *testing.T) {
 	tests := map[SpanStatus]string{
 		SpanStatus(42):             `null`,
