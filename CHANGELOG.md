@@ -1,5 +1,59 @@
 # Changelog
 
+## 1.0.0-beta.1
+
+### Breaking Changes 🛠
+
+#### Tracing
+
+- `StartSpan` returns the context that carries the span, as in `ctx, span := sentry.StartSpan(ctx, name)`, and replaces `StartTransaction` and `span.StartChild`. See the [migration guide](https://github.com/getsentry/sentry-go/blob/master/MIGRATION.md#tracing). by @giortzisg and @claude in [#1538](https://github.com/getsentry/sentry-go/pull/1538)
+- Check-ins, logs, metrics and transactions are no longer an `Event`. Each has its own type, so `BeforeSendTransaction` receives a `Transaction` and event processors only run for errors. See the [migration guide](https://github.com/getsentry/sentry-go/blob/master/MIGRATION.md#tracing). by @giortzisg in [#1536](https://github.com/getsentry/sentry-go/pull/1536)
+
+#### Other
+
+- (core) Remove `sentry.Pointer` in favor of `new` by @mjq in [#1464](https://github.com/getsentry/sentry-go/pull/1464)
+- (logs) Stop Logger.Fatal from exiting and remove Panic and LFatal by @giortzisg in [#1527](https://github.com/getsentry/sentry-go/pull/1527)
+- Add `CaptureError` and deprecate `CaptureException`. Capture functions return an `EventID` by value, and `Flush(ctx)` replaces `Flush(timeout)` and `FlushWithContext`. See the [migration guide](https://github.com/getsentry/sentry-go/blob/master/MIGRATION.md#capturing-events). by @giortzisg and @claude in [#1560](https://github.com/getsentry/sentry-go/pull/1560)
+- Sample rates and `DataCollection` fields are pointers set with `new`, and `EnableTracing`, `SendDefaultPII` and the HTTP transport options are removed. See the [migration guide](https://github.com/getsentry/sentry-go/blob/master/MIGRATION.md#appendix-all-api-breakages). by @giortzisg and @claude in [#1525](https://github.com/getsentry/sentry-go/pull/1525)
+- Remove deprecated, unused and SDK-internal exports. See the [migration guide](https://github.com/getsentry/sentry-go/blob/master/MIGRATION.md#appendix-all-api-breakages). by @giortzisg and @claude in [#1524](https://github.com/getsentry/sentry-go/pull/1524)
+- Count log and metric bytes in client reports by @giortzisg in [#1466](https://github.com/getsentry/sentry-go/pull/1466)
+
+### New Features ✨
+
+- (tracing) Sample traces with a propagated sample_rand by @giortzisg in [#1540](https://github.com/getsentry/sentry-go/pull/1540)
+- Detect release from Render, Railway, and Flightcontrol environment variables by @arifali123 and @claude in [#1533](https://github.com/getsentry/sentry-go/pull/1533)
+
+### Bug Fixes 🐛
+
+#### Deps
+
+- Bump golang.org/x/net to v0.64.0 by @giortzisg and @claude in [#1593](https://github.com/getsentry/sentry-go/pull/1593)
+- Bump github.com/klauspost/compress to v1.20.2 by @giortzisg with @sentry-junior in [#1492](https://github.com/getsentry/sentry-go/pull/1492)
+
+#### Other
+
+- (http) Track the final response after informational headers by @peterolkhov and @codex in [#1491](https://github.com/getsentry/sentry-go/pull/1491)
+- (httpclient) Omit unknown response body size by @giortzisg in [#1475](https://github.com/getsentry/sentry-go/pull/1475)
+- (slog) Resolve LogValuer attributes before ReplaceAttr and conversion by @shafiktanbir in [#1547](https://github.com/getsentry/sentry-go/pull/1547)
+- (stacktrace) Use runtime.Frame stack traces as they are by @mokevnin and @claude in [#1462](https://github.com/getsentry/sentry-go/pull/1462)
+- (tracing) Decode span IDs and statuses from JSON by @itsrayeedscodespace in [#1510](https://github.com/getsentry/sentry-go/pull/1510)
+- Send at most 100 logs per envelope and honor MaxErrorDepth by @giortzisg in [#1596](https://github.com/getsentry/sentry-go/pull/1596)
+- Use the spec attribute keys for logs and HTTP client spans by @giortzisg and @claude in [#1595](https://github.com/getsentry/sentry-go/pull/1595)
+- Do not send an event when capturing a nil error, nil event, or empty message by @giortzisg with @sentry-junior in [#1520](https://github.com/getsentry/sentry-go/pull/1520)
+- Filter query param in URL errors and HTTP client spans by @giortzisg in [#1474](https://github.com/getsentry/sentry-go/pull/1474)
+
+### Internal Changes 🔧
+
+#### Deps
+
+- Bump go.opentelemetry.io/otel/* to 1.47.0 across workspace by @giortzisg with @dependabot and @sentry-junior in [#1511](https://github.com/getsentry/sentry-go/pull/1511)
+- Bump github.com/labstack/echo/v5 from 5.2.0 to 5.4.1 in /echo by @giortzisg with @dependabot in [#1478](https://github.com/getsentry/sentry-go/pull/1478)
+
+#### Other
+
+- (otel) Remove unused error event processor by @giortzisg with @sentry-junior in [#1564](https://github.com/getsentry/sentry-go/pull/1564)
+- Encode the module list once by @giortzisg and @claude in [#1599](https://github.com/getsentry/sentry-go/pull/1599)
+
 ## 1.0.0-alpha.1
 
 ### Breaking Changes 🛠
