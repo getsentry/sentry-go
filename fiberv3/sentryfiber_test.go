@@ -123,7 +123,7 @@ func TestIntegration(t *testing.T) {
 					{
 						Type:      "panic",
 						Value:     "test",
-						Mechanism: &sentry.Mechanism{Type: "generic", Handled: new(false)},
+						Mechanism: &sentry.Mechanism{Type: sentry.SpanOriginFiber, Handled: new(false)},
 					},
 				},
 				Request: &sentry.Request{
