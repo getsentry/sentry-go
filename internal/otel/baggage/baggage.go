@@ -22,7 +22,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/getsentry/sentry-go/internal/otel/baggage/internal/baggage"
 )
@@ -370,9 +369,9 @@ func (m Member) Properties() []Property { return m.properties.Copy() }
 // specification.
 func (m Member) String() string {
 	// A key is just an ASCII string, but a value is URL encoded UTF-8.
-	s := fmt.Sprintf("%s%s%s", m.key, keyValueDelimiter, percentEncodeValue(m.value))
+	s := m.key + keyValueDelimiter + percentEncodeValue(m.value)
 	if len(m.properties) > 0 {
-		s = fmt.Sprintf("%s%s%s", s, propertyDelimiter, m.properties.String())
+		s += propertyDelimiter + m.properties.String()
 	}
 	return s
 }
@@ -381,27 +380,33 @@ func (m Member) String() string {
 // disallowed octets.
 func percentEncodeValue(s string) string {
 	const upperhex = "0123456789ABCDEF"
+	i := 0
+	for i < len(s) && validValueByte(s[i]) {
+		i++
+	}
+	if i == len(s) {
+		return s
+	}
 	var sb strings.Builder
-
-	for byteIndex, width := 0, 0; byteIndex < len(s); byteIndex += width {
-		runeValue, w := utf8.DecodeRuneInString(s[byteIndex:])
-		width = w
-		char := string(runeValue)
-		if valueRe.MatchString(char) && char != "%" {
-			// The character is returned as is, no need to percent-encode
-			sb.WriteString(char)
-		} else {
-			// We need to percent-encode each byte of the multi-octet character
-			for j := 0; j < width; j++ {
-				b := s[byteIndex+j]
-				sb.WriteByte('%')
-				// Bitwise operations are inspired by "net/url"
-				sb.WriteByte(upperhex[b>>4])
-				sb.WriteByte(upperhex[b&15])
-			}
+	sb.Grow(len(s) + 8)
+	sb.WriteString(s[:i])
+	for ; i < len(s); i++ {
+		b := s[i]
+		if validValueByte(b) {
+			sb.WriteByte(b)
+			continue
 		}
+		sb.WriteByte('%')
+		sb.WriteByte(upperhex[b>>4])
+		sb.WriteByte(upperhex[b&15])
 	}
 	return sb.String()
+}
+
+// validValueByte reports whether b is a baggage-octet that needs no encoding.
+// It matches valueDef without '%'.
+func validValueByte(b byte) bool {
+	return b == 0x21 || (b >= 0x23 && b <= 0x2b && b != '%') || (b >= 0x2d && b <= 0x3a) || (b >= 0x3c && b <= 0x5b) || (b >= 0x5d && b <= 0x7e)
 }
 
 // Baggage is a list of baggage members representing the baggage-string as
