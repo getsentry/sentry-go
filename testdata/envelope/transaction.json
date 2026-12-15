@@ -47,6 +47,7 @@
               "http.response.status_code": 200
             },
             "op": "http.server",
+            "origin": "auto.http.stdlib",
             "span_id": "volatile",
             "status": "ok",
             "trace_id": "volatile"
