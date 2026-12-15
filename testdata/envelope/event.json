@@ -67,6 +67,11 @@
         "event_id": "volatile",
         "exception": [
           {
+            "mechanism": {
+              "exception_id": 0,
+              "handled": true,
+              "type": "generic"
+            },
             "stacktrace": {
               "frames": [
                 {
