@@ -358,6 +358,19 @@ func TestClearAndReconfigure(t *testing.T) {
 	assertEqual(t, p, scope.propagationContext)
 }
 
+func TestAddAttachmentCopiesPayload(t *testing.T) {
+	client, transport := newCaptureTestClient(t, ClientOptions{})
+	ctx, scope := WithScope(ContextWithClient(context.Background(), client))
+	payload := []byte("original")
+	scope.AddAttachment(&Attachment{Filename: "file.txt", Payload: payload})
+	copy(payload, "mutated!")
+
+	CaptureMessage(ctx, "message")
+	if got := string(requireSingleEvent(t, transport).Attachments[0].Payload); got != "original" {
+		t.Errorf("attachment payload = %q, want %q", got, "original")
+	}
+}
+
 func TestClearAttachments(t *testing.T) {
 	scope := fillScopeWithData(NewScope())
 	scope.ClearAttachments()
@@ -371,7 +384,7 @@ func TestApplyToEventUsingEmptyEvent(t *testing.T) {
 
 	processedEvent := scope.ApplyToEvent(event, nil, nil)
 	assertEqual(t, len(processedEvent.Breadcrumbs), 1, "should use scope breadcrumbs")
-	assertEqual(t, len(processedEvent.Attachments), 1, "should use scope attachments")
+	assertEqual(t, len(processedEvent.sdkMetaData.scopeAttachments), 1, "should use scope attachments")
 	assertEqual(t, len(processedEvent.Tags), 1, "should use scope tags")
 	assertEqual(t, len(processedEvent.Contexts), 3, "should use scope contexts")
 	assertEqual(t, processedEvent.User, scope.user, "should use scope user")
