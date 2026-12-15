@@ -276,7 +276,7 @@ func TestClientReports_DiscardCounts(t *testing.T) {
 			telemetry.DiscardCounts{ratelimit.CountMonitor: 1}},
 		{"transaction", &transactionItem{Transaction: Transaction{Spans: []*TransactionSpan{{}, {}}}},
 			telemetry.DiscardCounts{ratelimit.CountTransaction: 1, ratelimit.CountSpan: 3}},
-		{"error with attachments", eventItem{&Event{
+		{"error with attachments", eventItem{Event: &Event{
 			Attachments: []*Attachment{{Payload: []byte("abc")}, {Payload: []byte("de")}},
 			sdkMetaData: sdkMetaData{scopeAttachments: []*Attachment{{Payload: []byte("scope")}}},
 		}}, telemetry.DiscardCounts{ratelimit.CountError: 1, ratelimit.CountAttachment: 10}},

@@ -391,13 +391,25 @@ func (e *Event) SetException(exception error, maxErrorDepth int) {
 }
 
 // eventItem adds the telemetry item methods to an Event without exporting them on Event.
-type eventItem struct{ *Event }
+type eventItem struct {
+	*Event
+	// modules is the client's encoded module list. The build's modules never
+	// change, so they are encoded once instead of with every event.
+	modules []byte
+}
 
 func (e eventItem) GetCategory() ratelimit.Category { return ratelimit.CategoryError }
 
 // ToEnvelope encodes the event and its attachments.
 func (e eventItem) ToEnvelope() (*protocol.Envelope, error) {
-	item, err := encodeItem(protocol.EnvelopeItemTypeEvent, e.Event)
+	payload := any(e.Event)
+	if len(e.modules) > 0 {
+		payload = struct {
+			*Event
+			Modules json.RawMessage `json:"modules"`
+		}{e.Event, e.modules}
+	}
+	item, err := encodeItem(protocol.EnvelopeItemTypeEvent, payload)
 	if err != nil {
 		return nil, err
 	}

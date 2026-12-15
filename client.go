@@ -236,7 +236,7 @@ type Client struct {
 	eventProcessors       []EventProcessor
 	integrations          []Integration
 	externalTraceResolver externalContextTraceResolver
-	modules               func() map[string]string // set by the Modules integration
+	modules               func() []byte // encoded module list, set by the Modules integration
 	transactionProcessors []func(*Transaction) *Transaction
 	sdkIdentifier         string
 	sdkVersion            string
@@ -752,10 +752,11 @@ func (client *Client) capture(ctx context.Context, event *Event, opts captureOpt
 		event.EventID = EventID(uuid())
 	}
 	owned := event.owned()
+	item := eventItem{Event: &owned}
 	if len(owned.Modules) == 0 && client.modules != nil {
-		owned.Modules = client.modules()
+		item.modules = client.modules()
 	}
-	if !client.telemetryProcessor.Add(ctx, eventItem{&owned}) {
+	if !client.telemetryProcessor.Add(ctx, item) {
 		debuglog.Println("Event dropped: telemetry buffer full or unavailable")
 		return ""
 	}
