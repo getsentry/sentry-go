@@ -1503,6 +1503,12 @@ func TestRecover(t *testing.T) {
 	}
 }
 
+func TestNoopClientDataCollection(t *testing.T) {
+	if !NewNoopClient().Options().DataCollection.CollectCookies() {
+		t.Error("CollectCookies() = false, want true")
+	}
+}
+
 func TestNoopClientRecover(t *testing.T) {
 	client := NewNoopClient()
 

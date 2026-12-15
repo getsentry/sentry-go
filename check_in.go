@@ -101,13 +101,13 @@ type MonitorConfig struct {
 
 type CheckIn struct {
 	// Check-In ID (unique and client generated)
-	ID EventID `json:"check_in_id"`
+	ID EventID
 	// The distinct slug of the monitor.
-	MonitorSlug string `json:"monitor_slug"`
+	MonitorSlug string
 	// The status of the check-in.
-	Status CheckInStatus `json:"status"`
+	Status CheckInStatus
 	// The duration of the check-in. Will only take effect if the status is ok or error.
-	Duration time.Duration `json:"duration,omitempty"`
+	Duration time.Duration
 }
 
 // checkInItem is a check-in as it is sent.

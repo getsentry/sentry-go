@@ -163,7 +163,7 @@ type Transport interface {
 | `LastEventID()` or `hub.LastEventID()` | `LastEventID(ctx)` |
 | `hub.Flush(timeout)` or `hub.FlushWithContext(ctx)` | `ClientFromContext(ctx).Flush(ctx)` |
 | `Flush(timeout)` and `FlushWithContext(ctx)`, on the package and on `Client` | `Flush(ctx)`; set the timeout with `context.WithTimeout` |
-| `scope.AddBreadcrumb(breadcrumb, limit)` | `scope.AddBreadcrumb(breadcrumb, options...)`; it now applies `BeforeBreadcrumb` and `MaxBreadcrumbs` of the client set by `Init` |
+| `scope.AddBreadcrumb(breadcrumb, limit)` | `sentry.AddBreadcrumb(ctx, breadcrumb)`, which applies `BeforeBreadcrumb` and `MaxBreadcrumbs` of the context's client |
 
 </details>
 
@@ -188,6 +188,11 @@ type Transport interface {
 | Reading scope attachments from `Event.Attachments` in `BeforeSend` or an event processor | Scope attachments are added after the callbacks run. `Scope.AddAttachment` copies the attachment, so changing it afterwards has no effect |
 | `AddGlobalEventProcessor(processor)` | `GlobalScope().AddEventProcessor(processor)` |
 | `EventHint.EventID` | Removed. The SDK never read it, so setting it had no effect; set `Event.EventID` to choose an ID |
+| `EventHint.Response` | Removed. The SDK never set it |
+| `Event.Transaction` and the `transaction` field of `sentryzerolog` | Removed. The SDK never set it on error events; the zerolog field is sent as a tag |
+| `Stacktrace.FramesOmitted`, `MetricTypeInvalid`, `sentryzerolog.FieldRequest`, `protocol.NewTransactionItem` | Removed; the SDK never used them |
+| `TraceContext.Map()`, `PropagationContext.Map()` | Removed; they were SDK internals |
+| JSON encoding of `CheckIn` | Removed. `CheckIn` is the input of `CaptureCheckIn`, not the payload |
 | `NewFrame`, `ExtractStacktrace`, `Mechanism.SetUnhandled`, `Scope.ApplyToEvent`, `SDKMetaData` | Removed. They were steps of the SDK's own capture path that nothing outside the package called. Use `NewStacktrace()`, `Event.SetException`, and the `Mechanism.Handled` field |
 | `*BreadcrumbHint` in `BeforeBreadcrumb` | `BreadcrumbHint` by value, as it is already a map |
 | A `func(*Span)` passed as a `SpanOption` | `SpanOption` is sealed; use the `With...` and `ContinueFrom...` constructors and set other span fields after `StartSpan` |

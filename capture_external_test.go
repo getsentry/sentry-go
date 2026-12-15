@@ -30,7 +30,7 @@ func TestEnvelopes(t *testing.T) {
 		scope.SetUser(sentry.User{ID: "42", Data: map[string]string{"plan": "pro"}})
 		scope.SetFingerprint([]string{"fingerprint"})
 		scope.SetContext("custom", sentry.Context{"key": "value", "nested": map[string]any{"n": 1}})
-		scope.AddBreadcrumb(&sentry.Breadcrumb{Category: "auth", Message: "logged in", Data: map[string]any{"method": "sso"}})
+		sentry.AddBreadcrumb(ctx, &sentry.Breadcrumb{Category: "auth", Message: "logged in", Data: map[string]any{"method": "sso"}})
 		scope.AddAttachment(&sentry.Attachment{Filename: "log.txt", ContentType: "text/plain", Payload: []byte("attached")})
 		request := httptest.NewRequest("GET", "http://example.com/orders/7?page=2", nil)
 		request.Header.Set("User-Agent", "golden")
@@ -52,7 +52,6 @@ func TestEnvelopes(t *testing.T) {
 		event := sentry.NewEvent()
 		event.Level = sentry.LevelError
 		event.Message = "checkout failed"
-		event.Transaction = "GET /orders/:id"
 		event.SetException(errors.New("boom"), 1)
 		event.Exception[0].Stacktrace = &sentry.Stacktrace{Frames: []sentry.Frame{{Function: "checkout", Module: "shop", Filename: "shop.go", Lineno: 7, InApp: true}}}
 		sentry.CaptureEvent(rootCtx, event)

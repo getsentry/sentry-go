@@ -453,7 +453,7 @@ func TestTelemetrySchedulerClientReportDelivery(t *testing.T) {
 type transactionTelemetryItem struct{ testTelemetryItem }
 
 func (t *transactionTelemetryItem) ToEnvelope() (*protocol.Envelope, error) {
-	return protocol.NewEnvelope(&protocol.EnvelopeHeader{}, protocol.NewTransactionItem([]byte(`{}`))), nil
+	return protocol.NewEnvelope(&protocol.EnvelopeHeader{}, protocol.NewEnvelopeItem(protocol.EnvelopeItemTypeTransaction, []byte(`{}`))), nil
 }
 
 func (t *transactionTelemetryItem) DiscardCounts() DiscardCounts { return transactionCounts(3) }

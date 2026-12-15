@@ -73,12 +73,6 @@ func newScopeData(propagationContext PropagationContext) scopeData {
 	}
 }
 
-// AddBreadcrumb adds breadcrumb to the scope, applying the BeforeBreadcrumb
-// and MaxBreadcrumbs options of the client set by Init.
-func (scope *Scope) AddBreadcrumb(breadcrumb *Breadcrumb, options ...BreadcrumbOption) {
-	scope.addBreadcrumb(normalizeClient(globalClientSnapshot()), breadcrumb, options)
-}
-
 func (scope *Scope) addBreadcrumb(client *Client, breadcrumb *Breadcrumb, options []BreadcrumbOption) {
 	limit := client.options.MaxBreadcrumbs
 	switch {
@@ -517,7 +511,7 @@ func applyTraceToEvent(ctx context.Context, event *Event, client *Client, scope 
 		trace = trace.withScope(propagation)
 		switch {
 		case trace.span != nil:
-			setEventTrace(event, trace.span.traceContext().Map())
+			setEventTrace(event, trace.span.traceContext().contextMap())
 		case trace.traceID == zeroTraceID:
 			return
 		case trace.propagation:
@@ -525,7 +519,7 @@ func applyTraceToEvent(ctx context.Context, event *Event, client *Client, scope 
 			if propagation.TraceID == zeroTraceID {
 				return
 			}
-			setEventTrace(event, propagation.Map())
+			setEventTrace(event, propagation.contextMap())
 			if !event.sdkMetaData.dsc.HasEntries() && !event.sdkMetaData.dsc.IsFrozen() {
 				event.sdkMetaData.dsc = propagation.DynamicSamplingContext
 			}
