@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,25 +18,7 @@ import (
 	"github.com/getsentry/sentry-go/protocol"
 )
 
-const errorType = ""
 const transactionType = "transaction"
-const checkInType = "check_in"
-
-var logEvent = struct {
-	Type        string
-	ContentType string
-}{
-	"log",
-	"application/vnd.sentry.items.log+json",
-}
-
-var traceMetricEvent = struct {
-	Type        string
-	ContentType string
-}{
-	"trace_metric",
-	"application/vnd.sentry.items.trace-metric+json",
-}
 
 // Level marks the severity of the event.
 type Level string
@@ -94,11 +78,6 @@ type Logger interface {
 	Error() LogEntry
 	// Fatal defines the [sentry.LogLevel] for the log entry.
 	Fatal() LogEntry
-	// Panic defines the [sentry.LogLevel] for the log entry.
-	Panic() LogEntry
-	// LFatal defines the [sentry.LogLevel] for the log entry. This only sets
-	// the level to fatal, but does not panic or exit.
-	LFatal() LogEntry
 	// GetCtx returns the [context.Context] set on the logger.
 	GetCtx() context.Context
 }
@@ -147,7 +126,11 @@ type Meter interface {
 }
 
 // MeterOption configures a metric recording call.
-type MeterOption func(*meterOptions)
+type MeterOption interface{ applyMeter(*meterOptions) }
+
+type unitOption string
+
+func (u unitOption) applyMeter(o *meterOptions) { o.unit = string(u) }
 
 type meterOptions struct {
 	unit       string
@@ -156,25 +139,28 @@ type meterOptions struct {
 
 // WithUnit sets the unit for the metric (e.g., "millisecond", "byte").
 func WithUnit(unit string) MeterOption {
-	return func(o *meterOptions) {
-		o.unit = unit
+	return unitOption(unit)
+}
+
+// attributesOption is the [MeterOption] that sets attributes.
+type attributesOption struct{ attrs []attribute.Builder }
+
+func (a attributesOption) applyMeter(o *meterOptions) {
+	if o.attributes == nil {
+		o.attributes = make(map[string]attribute.Value, len(a.attrs))
+	}
+	for _, attr := range a.attrs {
+		if attr.Value.Type() == attribute.INVALID {
+			debuglog.Printf("invalid attribute: %v", attr)
+			continue
+		}
+		o.attributes[attr.Key] = attr.Value
 	}
 }
 
 // WithAttributes sets attributes for the metric.
 func WithAttributes(attrs ...attribute.Builder) MeterOption {
-	return func(o *meterOptions) {
-		if o.attributes == nil {
-			o.attributes = make(map[string]attribute.Value, len(attrs))
-		}
-		for _, a := range attrs {
-			if a.Value.Type() == attribute.INVALID {
-				debuglog.Printf("invalid attribute: %v", a)
-				continue
-			}
-			o.attributes[a.Key] = a.Value
-		}
-	}
+	return attributesOption{attrs}
 }
 
 // Attachment allows associating files with your events to aid in investigation.
@@ -262,7 +248,7 @@ func newRequest(r *http.Request, client *Client) *Request {
 	headers = dc.FilterRequestHeaders(headers)
 
 	var env map[string]string
-	if dc.UserInfo.Value {
+	if dc.UserInfo != nil && *dc.UserInfo {
 		if addr, port, err := net.SplitHostPort(r.RemoteAddr); err == nil {
 			env = map[string]string{"REMOTE_ADDR": addr, "REMOTE_PORT": port}
 		}
@@ -299,12 +285,6 @@ type Mechanism struct {
 	Data             map[string]any `json:"data,omitempty"`
 }
 
-// SetUnhandled indicates that the exception is an unhandled exception, i.e.
-// from a panic.
-func (m *Mechanism) SetUnhandled() {
-	m.Handled = new(false)
-}
-
 // Exception specifies an error that occurred.
 type Exception struct {
 	Type       string      `json:"type,omitempty"`  // used as the main issue title
@@ -315,10 +295,12 @@ type Exception struct {
 	Mechanism  *Mechanism  `json:"mechanism,omitempty"`
 }
 
-// SDKMetaData is a struct to stash data which is needed at some point in the SDK's event processing pipeline
-// but which shouldn't get send to Sentry.
-type SDKMetaData struct {
+// sdkMetaData is data the SDK needs while processing an event that is not
+// sent to Sentry.
+type sdkMetaData struct {
 	dsc DynamicSamplingContext
+	// scopeAttachments are the scope's attachments, shared by its events and sent before Event.Attachments.
+	scopeAttachments []*Attachment
 }
 
 // Contains information about how the name of the transaction was determined.
@@ -377,8 +359,7 @@ type Event struct {
 	Threads     []Thread           `json:"threads,omitempty"`
 	Tags        map[string]string  `json:"tags,omitempty"`
 	Timestamp   time.Time          `json:"timestamp,omitzero"`
-	Transaction string             `json:"transaction,omitempty"`
-	User        User               `json:"user"`
+	User        User               `json:"user,omitzero"`
 	Logger      string             `json:"logger,omitempty"`
 	Modules     map[string]string  `json:"modules,omitempty"`
 	Request     *Request           `json:"request,omitempty"`
@@ -386,35 +367,9 @@ type Event struct {
 	DebugMeta   *DebugMeta         `json:"debug_meta,omitempty"`
 	Attachments []*Attachment      `json:"-"`
 
-	// The fields below are only relevant for transactions.
-
-	Type            string           `json:"type,omitempty"`
-	StartTime       time.Time        `json:"start_timestamp,omitzero"`
-	Spans           []*Span          `json:"spans,omitempty"`
-	TransactionInfo *TransactionInfo `json:"transaction_info,omitempty"`
-
-	// The fields below are only relevant for crons/check ins
-
-	CheckIn       *CheckIn       `json:"check_in,omitempty"`
-	MonitorConfig *MonitorConfig `json:"monitor_config,omitempty"`
-
-	// The fields below are only relevant for logs
-	Logs []Log `json:"-"`
-
-	// The fields below are only relevant for metrics
-	Metrics []Metric `json:"-"`
-
 	// The fields below are not part of the final JSON payload.
 
-	sdkMetaData SDKMetaData
-
-	// Pre-serialized copies of mutable fields, set by MakeSerializationSafe.
-	serializedTags        json.RawMessage
-	serializedContexts    json.RawMessage
-	serializedBreadcrumbs json.RawMessage
-	serializedException   json.RawMessage
-	serializedUser        json.RawMessage
-	serializationSafe     bool
+	sdkMetaData sdkMetaData
 }
 
 // SetException appends the unwrapped errors to the event's exception list.
@@ -435,79 +390,49 @@ func (e *Event) SetException(exception error, maxErrorDepth int) {
 	e.Exception = exceptions
 }
 
-// safeMarshal wraps json.Marshal with a recover guard.
-//
-// we shouldn't panic since we already pre serialized all user mutable fields, but using this just to be safe.
-func (e *Event) safeMarshal() (b []byte, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			b = nil
-			err = fmt.Errorf("panic during event marshaling: %v", r)
-		}
-	}()
-	return json.Marshal(e)
+// eventItem adds the telemetry item methods to an Event without exporting them on Event.
+type eventItem struct {
+	*Event
+	// modules is the client's encoded module list. The build's modules never
+	// change, so they are encoded once instead of with every event.
+	modules []byte
 }
 
-// ToEnvelopeItem converts the Event to a Sentry envelope item.
-func (e *Event) ToEnvelopeItem() (item *protocol.EnvelopeItem, err error) {
-	eventBody, err := e.safeMarshal()
-	if err != nil {
-		return nil, fmt.Errorf("could not encode event as JSON, skipping delivery: %w", err)
+func (e eventItem) GetCategory() ratelimit.Category { return ratelimit.CategoryError }
+
+// ToEnvelope encodes the event and its attachments.
+func (e eventItem) ToEnvelope() (*protocol.Envelope, error) {
+	payload := any(e.Event)
+	if len(e.modules) > 0 {
+		payload = struct {
+			*Event
+			Modules json.RawMessage `json:"modules"`
+		}{e.Event, e.modules}
 	}
-
-	switch e.Type {
-	case transactionType:
-		item = protocol.NewTransactionItem(eventBody)
-	case checkInType:
-		item = protocol.NewEnvelopeItem(protocol.EnvelopeItemTypeCheckIn, eventBody)
-	case logEvent.Type:
-		item = protocol.NewLogItem(len(e.Logs), eventBody)
-	case traceMetricEvent.Type:
-		item = protocol.NewTraceMetricItem(len(e.Metrics), eventBody)
-	default:
-		item = protocol.NewEnvelopeItem(protocol.EnvelopeItemTypeEvent, eventBody)
-	}
-
-	return item, nil
-}
-
-// ToEnvelope converts the Event to a Sentry envelope.
-func (e *Event) ToEnvelope(header *protocol.EnvelopeHeader) (*protocol.Envelope, error) {
-	item, err := e.ToEnvelopeItem()
+	item, err := encodeItem(protocol.EnvelopeItemTypeEvent, payload)
 	if err != nil {
 		return nil, err
 	}
-
+	header := &protocol.EnvelopeHeader{EventID: string(e.EventID), Sdk: &e.Sdk, Trace: e.sdkMetaData.dsc.Entries}
 	envelope := protocol.NewEnvelope(header, item)
 	for _, attachment := range e.Attachments {
-		attachmentItem := protocol.NewAttachmentItem(attachment.Filename, attachment.ContentType, attachment.Payload)
-		envelope.AddItem(attachmentItem)
+		envelope.AddItem(protocol.NewAttachmentItem(attachment.Filename, attachment.ContentType, attachment.Payload))
 	}
 	return envelope, nil
 }
 
-// GetCategory returns the rate limit category for this event.
-func (e *Event) GetCategory() ratelimit.Category {
-	return e.toCategory()
-}
-
-// GetEventID returns the event ID.
-func (e *Event) GetEventID() string {
-	return string(e.EventID)
-}
-
-// GetSdkInfo returns SDK information for the envelope header.
-func (e *Event) GetSdkInfo() *protocol.SdkInfo {
-	return &e.Sdk
-}
-
-// GetDynamicSamplingContext returns trace context for the envelope header.
-func (e *Event) GetDynamicSamplingContext() map[string]string {
-	trace := make(map[string]string)
-	if dsc := e.sdkMetaData.dsc; dsc.HasEntries() {
-		maps.Copy(trace, dsc.Entries)
+// encodeItem encodes payload as an envelope item.
+func encodeItem(itemType protocol.EnvelopeItemType, payload any) (item *protocol.EnvelopeItem, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			item, err = nil, fmt.Errorf("panic during event marshaling: %v", r)
+		}
+	}()
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("could not encode event as JSON, skipping delivery: %w", err)
 	}
-	return trace
+	return protocol.NewEnvelopeItem(itemType, encoded), nil
 }
 
 // TODO: Event.Contexts map[string]interface{} => map[string]EventContext,
@@ -516,159 +441,6 @@ func (e *Event) GetDynamicSamplingContext() map[string]string {
 // MarshalJSON method (and avoid copying).
 // type EventContext interface{ EventContext() }
 
-// MarshalJSON converts the Event struct to JSON.
-func (e *Event) MarshalJSON() ([]byte, error) {
-	if e.Type == checkInType {
-		return e.checkInMarshalJSON()
-	}
-	return e.defaultMarshalJSON()
-}
-
-func (e *Event) defaultMarshalJSON() ([]byte, error) {
-	// event aliases Event to allow calling json.Marshal without an infinite
-	// loop. It preserves all fields while none of the attached methods.
-	type event Event
-
-	// Use pre-serialized bytes for fields that contain user mutable data.
-	if e.hasPreSerializedFields() {
-		return e.preSerializedMarshalJSON()
-	}
-
-	if e.Type == transactionType {
-		return json.Marshal(struct{ *event }{(*event)(e)})
-	}
-	// metrics and logs should be serialized under the same `items` json field.
-	if e.Type == logEvent.Type {
-		type logEvent struct {
-			*event
-			Items []Log           `json:"items,omitempty"`
-			Type  json.RawMessage `json:"type,omitempty"`
-		}
-		return json.Marshal(logEvent{event: (*event)(e), Items: e.Logs})
-	}
-
-	if e.Type == traceMetricEvent.Type {
-		type metricEvent struct {
-			*event
-			Items []Metric        `json:"items,omitempty"`
-			Type  json.RawMessage `json:"type,omitempty"`
-		}
-		return json.Marshal(metricEvent{event: (*event)(e), Items: e.Metrics})
-	}
-
-	// errorEvent is like Event with shadowed fields for customizing JSON
-	// marshaling.
-	type errorEvent struct {
-		*event
-
-		// The fields below are not part of error events and only make sense to
-		// be sent for transactions. They shadow the respective fields in Event
-		// and are meant to remain nil, triggering the omitempty behavior.
-
-		Type            json.RawMessage `json:"type,omitempty"`
-		StartTime       json.RawMessage `json:"start_timestamp,omitempty"`
-		Spans           json.RawMessage `json:"spans,omitempty"`
-		TransactionInfo json.RawMessage `json:"transaction_info,omitempty"`
-	}
-
-	x := errorEvent{event: (*event)(e)}
-	return json.Marshal(x)
-}
-
-func (e *Event) hasPreSerializedFields() bool {
-	return e.serializationSafe
-}
-
-// preSerializedMarshalJSON handles marshaling when MakeSerializationSafe has
-// pre-serialized mutable fields. Shadow structs ensure the json.RawMessage
-// bytes are emitted directly, overriding the original fields.
-func (e *Event) preSerializedMarshalJSON() ([]byte, error) {
-	type event Event
-
-	if e.Type == transactionType {
-		type safeTransaction struct {
-			*event
-			Tags        json.RawMessage `json:"tags,omitempty"`
-			Contexts    json.RawMessage `json:"contexts,omitempty"`
-			Breadcrumbs json.RawMessage `json:"breadcrumbs,omitempty"`
-			Exception   json.RawMessage `json:"exception,omitempty"`
-			User        json.RawMessage `json:"user,omitempty"`
-		}
-		return json.Marshal(safeTransaction{
-			event:       (*event)(e),
-			Tags:        e.serializedTags,
-			Contexts:    e.serializedContexts,
-			Breadcrumbs: e.serializedBreadcrumbs,
-			Exception:   e.serializedException,
-			User:        e.serializedUser,
-		})
-	}
-
-	// Error event: also shadow transaction-only fields to exclude them.
-	type safeErrorEvent struct {
-		*event
-		Tags            json.RawMessage `json:"tags,omitempty"`
-		Contexts        json.RawMessage `json:"contexts,omitempty"`
-		Breadcrumbs     json.RawMessage `json:"breadcrumbs,omitempty"`
-		Exception       json.RawMessage `json:"exception,omitempty"`
-		User            json.RawMessage `json:"user,omitempty"`
-		Type            json.RawMessage `json:"type,omitempty"`
-		StartTime       json.RawMessage `json:"start_timestamp,omitempty"`
-		Spans           json.RawMessage `json:"spans,omitempty"`
-		TransactionInfo json.RawMessage `json:"transaction_info,omitempty"`
-	}
-	return json.Marshal(safeErrorEvent{
-		event:       (*event)(e),
-		Tags:        e.serializedTags,
-		Contexts:    e.serializedContexts,
-		Breadcrumbs: e.serializedBreadcrumbs,
-		Exception:   e.serializedException,
-		User:        e.serializedUser,
-	})
-}
-
-func (e *Event) checkInMarshalJSON() ([]byte, error) {
-	checkIn := serializedCheckIn{
-		CheckInID:     string(e.CheckIn.ID),
-		MonitorSlug:   e.CheckIn.MonitorSlug,
-		Status:        e.CheckIn.Status,
-		Duration:      e.CheckIn.Duration.Seconds(),
-		Release:       e.Release,
-		Environment:   e.Environment,
-		MonitorConfig: nil,
-	}
-
-	if e.MonitorConfig != nil {
-		checkIn.MonitorConfig = &MonitorConfig{
-			Schedule:              e.MonitorConfig.Schedule,
-			CheckInMargin:         e.MonitorConfig.CheckInMargin,
-			MaxRuntime:            e.MonitorConfig.MaxRuntime,
-			Timezone:              e.MonitorConfig.Timezone,
-			FailureIssueThreshold: e.MonitorConfig.FailureIssueThreshold,
-			RecoveryThreshold:     e.MonitorConfig.RecoveryThreshold,
-		}
-	}
-
-	return json.Marshal(checkIn)
-}
-
-func (e *Event) toCategory() ratelimit.Category {
-	switch e.Type {
-	case errorType:
-		return ratelimit.CategoryError
-	case transactionType:
-		return ratelimit.CategoryTransaction
-	case logEvent.Type:
-		return ratelimit.CategoryLog
-	case checkInType:
-		return ratelimit.CategoryMonitor
-	case traceMetricEvent.Type:
-		return ratelimit.CategoryTraceMetric
-	default:
-		return ratelimit.CategoryUnknown
-	}
-}
-
 // NewEvent creates a new Event.
 func NewEvent() *Event {
 	return &Event{
@@ -676,6 +448,74 @@ func NewEvent() *Event {
 		Tags:     make(map[string]string),
 		Modules:  make(map[string]string),
 	}
+}
+
+// Transaction is a finished root span together with its finished child spans.
+type Transaction struct {
+	EventID         EventID          `json:"event_id,omitempty"`
+	Name            string           `json:"transaction,omitempty"`
+	TransactionInfo *TransactionInfo `json:"transaction_info,omitempty"`
+	StartTime       time.Time        `json:"start_timestamp,omitzero"`
+	EndTime         time.Time        `json:"timestamp,omitzero"`
+	// Trace describes the root span. It is sent as the trace context.
+	Trace       TraceContext       `json:"-"`
+	Spans       []*TransactionSpan `json:"spans,omitempty"`
+	Tags        map[string]string  `json:"tags,omitempty"`
+	Contexts    map[string]Context `json:"contexts,omitempty"`
+	User        User               `json:"user,omitzero"`
+	Request     *Request           `json:"request,omitempty"`
+	Release     string             `json:"release,omitempty"`
+	Dist        string             `json:"dist,omitempty"`
+	Environment string             `json:"environment,omitempty"`
+	ServerName  string             `json:"server_name,omitempty"`
+	Platform    string             `json:"platform,omitempty"`
+	Sdk         SdkInfo            `json:"sdk"`
+}
+
+// TransactionSpan is a finished child span of a [Transaction].
+type TransactionSpan struct {
+	TraceID      TraceID           `json:"trace_id"`
+	SpanID       SpanID            `json:"span_id"`
+	ParentSpanID SpanID            `json:"parent_span_id,omitzero"`
+	Op           string            `json:"op,omitempty"`
+	Description  string            `json:"description,omitempty"`
+	Status       SpanStatus        `json:"status,omitempty"`
+	Tags         map[string]string `json:"tags,omitempty"`
+	StartTime    time.Time         `json:"start_timestamp,omitzero"`
+	EndTime      time.Time         `json:"timestamp,omitzero"`
+	Data         map[string]any    `json:"data,omitempty"`
+	Origin       SpanOrigin        `json:"origin,omitempty"`
+}
+
+// transactionItem is a transaction as handed to the telemetry processor.
+type transactionItem struct {
+	Transaction
+	Type string `json:"type"`
+	// dsc is the envelope's trace header.
+	dsc map[string]string
+}
+
+// newTransactionItem returns an item that owns a copy of tx. spansShared reports
+// whether a hook has seen tx.Spans and can still write them.
+func newTransactionItem(tx *Transaction, dsc map[string]string, spansShared bool) *transactionItem {
+	item := &transactionItem{Transaction: tx.owned(spansShared), Type: transactionType, dsc: maps.Clone(dsc)}
+	if item.Contexts == nil {
+		item.Contexts = make(map[string]Context, 1)
+	}
+	item.Contexts[traceContextKey] = item.Trace.contextMap()
+	return item
+}
+
+func (t *transactionItem) GetCategory() ratelimit.Category { return ratelimit.CategoryTransaction }
+
+// ToEnvelope encodes the transaction.
+func (t *transactionItem) ToEnvelope() (*protocol.Envelope, error) {
+	item, err := encodeItem(protocol.EnvelopeItemTypeTransaction, t)
+	if err != nil {
+		return nil, err
+	}
+	header := &protocol.EnvelopeHeader{EventID: string(t.EventID), Sdk: &t.Sdk, Trace: t.dsc}
+	return protocol.NewEnvelope(header, item), nil
 }
 
 // Thread specifies threads that were running at the time of an event.
@@ -689,13 +529,11 @@ type Thread struct {
 
 // EventHint contains information that can be associated with an Event.
 type EventHint struct {
-	Data               any
-	EventID            string
-	OriginalException  error
-	RecoveredException any
-	Context            context.Context
-	Request            *http.Request
-	Response           *http.Response
+	Data           any
+	OriginalError  error
+	RecoveredPanic any
+	Context        context.Context
+	Request        *http.Request
 }
 
 type Log struct {
@@ -708,18 +546,14 @@ type Log struct {
 	Attributes map[string]attribute.Value `json:"attributes,omitempty"`
 }
 
-// MakeSerializationSafe is a no-op for Log, all fields are passed from the safe attribute API.
-func (l *Log) MakeSerializationSafe() {}
+// logItem adds the telemetry item methods to a Log without exporting them on Log.
+type logItem struct{ *Log }
 
-// GetCategory returns the rate limit category for logs.
-func (l *Log) GetCategory() ratelimit.Category {
-	return ratelimit.CategoryLog
-}
+func (l logItem) GetCategory() ratelimit.Category { return ratelimit.CategoryLog }
 
 type MetricType string
 
 const (
-	MetricTypeInvalid      MetricType = ""
 	MetricTypeCounter      MetricType = "counter"
 	MetricTypeGauge        MetricType = "gauge"
 	MetricTypeDistribution MetricType = "distribution"
@@ -736,13 +570,10 @@ type Metric struct {
 	Attributes map[string]attribute.Value `json:"attributes,omitempty"`
 }
 
-// MakeSerializationSafe is a no-op for Metric, all fields are passed from the safe attribute API.
-func (m *Metric) MakeSerializationSafe() {}
+// metricItem adds the telemetry item methods to a Metric without exporting them on Metric.
+type metricItem struct{ *Metric }
 
-// GetCategory returns the rate limit category for metrics.
-func (m *Metric) GetCategory() ratelimit.Category {
-	return ratelimit.CategoryTraceMetric
-}
+func (m metricItem) GetCategory() ratelimit.Category { return ratelimit.CategoryTraceMetric }
 
 // MetricValue stores metric values with full precision.
 // It supports int64 (for counters) and float64 (for gauges and distributions).
@@ -796,42 +627,204 @@ func (v MetricValue) MarshalJSON() ([]byte, error) {
 	return json.Marshal(v.value.AsInterface())
 }
 
-// MakeSerializationSafe pre-serializes all fields containing user mutable data to json.RawMessage, preventing race
-// conditions when the event is later serialized on a background goroutine.
-func (e *Event) MakeSerializationSafe() {
-	if len(e.Tags) > 0 {
-		if b, err := json.Marshal(e.Tags); err == nil {
-			e.serializedTags = b
+// owned returns a copy of e that shares no memory its caller can still write.
+func (e *Event) owned() Event {
+	owned := *e
+	owned.Breadcrumbs = copyEach(e.Breadcrumbs)
+	for _, breadcrumb := range owned.Breadcrumbs {
+		breadcrumb.Data = ownMap(breadcrumb.Data)
+	}
+	owned.Contexts = ownContexts(e.Contexts)
+	owned.Fingerprint = slices.Clone(e.Fingerprint)
+	owned.Sdk = ownSdk(e.Sdk)
+	owned.Threads = slices.Clone(e.Threads)
+	for i := range owned.Threads {
+		owned.Threads[i].Stacktrace = owned.Threads[i].Stacktrace.owned()
+	}
+	owned.Tags = maps.Clone(e.Tags)
+	owned.User.Data = maps.Clone(e.User.Data)
+	owned.Modules = maps.Clone(e.Modules)
+	owned.Request = ownRequest(e.Request)
+	owned.Exception = slices.Clone(e.Exception)
+	for i := range owned.Exception {
+		exception := &owned.Exception[i]
+		exception.Stacktrace = exception.Stacktrace.owned()
+		if exception.Mechanism = copyOf(exception.Mechanism); exception.Mechanism != nil {
+			exception.Mechanism.Data = ownMap(exception.Mechanism.Data)
+			exception.Mechanism.Handled = copyOf(exception.Mechanism.Handled)
+			exception.Mechanism.ParentID = copyOf(exception.Mechanism.ParentID)
 		}
 	}
+	if owned.DebugMeta = copyOf(e.DebugMeta); owned.DebugMeta != nil {
+		owned.DebugMeta.SdkInfo = copyOf(owned.DebugMeta.SdkInfo)
+		owned.DebugMeta.Images = slices.Clone(owned.DebugMeta.Images)
+	}
+	owned.Attachments = copyEach(e.Attachments)
+	for _, attachment := range owned.Attachments {
+		attachment.Payload = slices.Clone(attachment.Payload)
+	}
+	owned.Attachments, owned.sdkMetaData.scopeAttachments = prependSlice(e.sdkMetaData.scopeAttachments, owned.Attachments), nil
+	owned.sdkMetaData.dsc.Entries = maps.Clone(e.sdkMetaData.dsc.Entries)
+	return owned
+}
 
-	if len(e.Contexts) > 0 {
-		if b, err := json.Marshal(e.Contexts); err == nil {
-			e.serializedContexts = b
+// owned returns a copy of t that shares no memory its caller can still write.
+// The spans are copies already, so they are copied again only if spansShared.
+func (t *Transaction) owned(spansShared bool) Transaction {
+	owned := *t
+	owned.TransactionInfo = copyOf(t.TransactionInfo)
+	owned.Trace.Data = ownMap(t.Trace.Data)
+	if spansShared {
+		owned.Spans = copyEach(t.Spans)
+		for _, span := range owned.Spans {
+			span.Tags = maps.Clone(span.Tags)
+			span.Data = maps.Clone(span.Data)
 		}
 	}
+	for _, span := range owned.Spans {
+		ownValues(span.Data)
+	}
+	owned.Tags = maps.Clone(t.Tags)
+	owned.Contexts = ownContexts(t.Contexts)
+	owned.User.Data = maps.Clone(t.User.Data)
+	owned.Request = ownRequest(t.Request)
+	owned.Sdk = ownSdk(t.Sdk)
+	return owned
+}
 
-	if len(e.Breadcrumbs) > 0 {
-		if b, err := json.Marshal(e.Breadcrumbs); err == nil {
-			e.serializedBreadcrumbs = b
+func ownContexts(contexts map[string]Context) map[string]Context {
+	if contexts == nil {
+		return nil
+	}
+	owned := make(map[string]Context, len(contexts))
+	for name, context := range contexts {
+		owned[name] = ownMap(context)
+	}
+	return owned
+}
+
+func ownRequest(request *Request) *Request {
+	if request = copyOf(request); request != nil {
+		request.Headers = maps.Clone(request.Headers)
+		request.Env = maps.Clone(request.Env)
+	}
+	return request
+}
+
+func ownSdk(sdk SdkInfo) SdkInfo {
+	sdk.Integrations = slices.Clone(sdk.Integrations)
+	sdk.Packages = slices.Clone(sdk.Packages)
+	return sdk
+}
+
+// owned returns a copy of s that shares no memory with it.
+func (s *Stacktrace) owned() *Stacktrace {
+	if s == nil {
+		return nil
+	}
+	owned := &Stacktrace{Frames: slices.Clone(s.Frames)}
+	for i := range owned.Frames {
+		frame := &owned.Frames[i]
+		frame.PreContext = slices.Clone(frame.PreContext)
+		frame.PostContext = slices.Clone(frame.PostContext)
+		frame.Vars = ownMap(frame.Vars)
+	}
+	return owned
+}
+
+// copyOf returns a pointer to a copy of *p, or nil.
+func copyOf[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	c := *p
+	return &c
+}
+
+// copyEach returns pointers to copies of the non-nil elements of s.
+func copyEach[T any](s []*T) []*T {
+	if len(s) == 0 {
+		return nil
+	}
+	values := make([]T, 0, len(s))
+	copies := make([]*T, 0, len(s))
+	for _, p := range s {
+		if p != nil {
+			values = append(values, *p)
+			copies = append(copies, &values[len(values)-1])
 		}
 	}
+	return copies
+}
 
-	if len(e.Exception) > 0 {
-		if b, err := json.Marshal(e.Exception); err == nil {
-			e.serializedException = b
+// ownMap returns a copy of m whose values nothing else can write.
+func ownMap(m map[string]any) map[string]any {
+	m = maps.Clone(m)
+	ownValues(m)
+	return m
+}
+
+// ownValues replaces the values of m that something else could still write.
+// It may run a value's own encoder, so no lock must be held, and m must not be shared.
+func ownValues(m map[string]any) {
+	for key, value := range m {
+		if isScalar(value) {
+			continue
+		}
+		if owned, ok := ownValue(value); ok {
+			m[key] = owned
+		} else {
+			debuglog.Printf("Dropping %q: its value cannot be encoded as JSON", key)
+			delete(m, key)
 		}
 	}
+}
 
-	if !e.User.IsEmpty() {
-		if b, err := json.Marshal(e.User); err == nil {
-			e.serializedUser = b
+// ownValue returns a copy of a container of scalars, and the JSON encoding of any other value.
+func ownValue(value any) (any, bool) {
+	switch value := value.(type) {
+	case map[string]string:
+		return maps.Clone(value), true
+	case []string:
+		return slices.Clone(value), true
+	case map[string]any:
+		scalars := true
+		for _, element := range value {
+			scalars = scalars && isScalar(element)
+		}
+		if scalars {
+			return maps.Clone(value), true
+		}
+	case []any:
+		if !slices.ContainsFunc(value, func(element any) bool { return !isScalar(element) }) {
+			return slices.Clone(value), true
 		}
 	}
+	return encodeValue(value)
+}
 
-	for _, span := range e.Spans {
-		span.makeSerializationSafe()
+// isScalar reports whether value is immutable and always encodes as JSON.
+func isScalar(value any) bool {
+	switch value := value.(type) {
+	case nil, bool, string,
+		int, int8, int16, int32, int64,
+		uint, uint8, uint16, uint32, uint64,
+		time.Duration, TraceID, SpanID, SpanStatus:
+		return true
+	case float64:
+		return !math.IsNaN(value) && !math.IsInf(value, 0)
+	case float32:
+		return !math.IsNaN(float64(value)) && !math.IsInf(float64(value), 0)
 	}
+	return false
+}
 
-	e.serializationSafe = true
+func encodeValue(value any) (encoded any, ok bool) {
+	defer func() {
+		if recover() != nil {
+			ok = false
+		}
+	}()
+	raw, err := json.Marshal(value)
+	return json.RawMessage(raw), err == nil
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/internal/sentrytest"
 	"github.com/getsentry/sentry-go/internal/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -13,9 +14,9 @@ import (
 	"go.uber.org/zap/zapcore"
 )
 
-func newMockTransport() (context.Context, *sentry.MockTransport) {
+func newMockTransport() (context.Context, *sentrytest.Transport) {
 	ctx := context.Background()
-	mockTransport := &sentry.MockTransport{}
+	mockTransport := &sentrytest.Transport{}
 	mockClient, _ := sentry.NewClient(sentry.ClientOptions{
 		Dsn:       "https://public@example.com/1",
 		Transport: mockTransport,
@@ -153,9 +154,9 @@ func TestSentryCore_Write(t *testing.T) {
 	err := core.Write(entry, fields)
 	assert.NoError(t, err)
 
-	sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout())
 
-	events := mockTransport.Events()
+	events := mockTransport.LogBatches()
 	require.Equal(t, 1, len(events))
 	require.NotEmpty(t, events[0].Logs)
 
@@ -195,9 +196,9 @@ func TestSentryCore_WriteWithAccumulatedFields(t *testing.T) {
 	err := coreWithFields.Write(entry, additionalFields)
 	assert.NoError(t, err)
 
-	sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout())
 
-	events := mockTransport.Events()
+	events := mockTransport.LogBatches()
 	require.Equal(t, 1, len(events))
 	require.NotEmpty(t, events[0].Logs)
 
@@ -234,9 +235,9 @@ func TestSentryCore_WriteWithCaller(t *testing.T) {
 	err := core.Write(entry, nil)
 	assert.NoError(t, err)
 
-	sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout())
 
-	events := mockTransport.Events()
+	events := mockTransport.LogBatches()
 	require.Equal(t, 1, len(events))
 	require.NotEmpty(t, events[0].Logs)
 
@@ -271,9 +272,9 @@ func TestSentryCore_WriteWithLoggerName(t *testing.T) {
 	err := core.Write(entry, nil)
 	assert.NoError(t, err)
 
-	sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout())
 
-	events := mockTransport.Events()
+	events := mockTransport.LogBatches()
 	require.Equal(t, 1, len(events))
 	require.NotEmpty(t, events[0].Logs)
 
@@ -300,9 +301,9 @@ func TestSentryCore_WriteWithStack(t *testing.T) {
 	err := core.Write(entry, nil)
 	assert.NoError(t, err)
 
-	sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout())
 
-	events := mockTransport.Events()
+	events := mockTransport.LogBatches()
 	require.Equal(t, 1, len(events))
 	require.NotEmpty(t, events[0].Logs)
 
@@ -362,9 +363,9 @@ func TestSentryCore_LogLevels(t *testing.T) {
 			err := core.Write(entry, nil)
 			assert.NoError(t, err)
 
-			sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout())
+			testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout())
 
-			events := mockTransport.Events()
+			events := mockTransport.LogBatches()
 			require.Equal(t, 1, len(events))
 			require.NotEmpty(t, events[0].Logs)
 
@@ -388,9 +389,9 @@ func TestSentryCore_Origin(t *testing.T) {
 	err := core.Write(entry, nil)
 	assert.NoError(t, err)
 
-	sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout())
 
-	events := mockTransport.Events()
+	events := mockTransport.LogBatches()
 	require.Equal(t, 1, len(events))
 	require.NotEmpty(t, events[0].Logs)
 
@@ -410,9 +411,9 @@ func TestSentryCore_Integration(t *testing.T) {
 	logger.Info("user logged in", zap.String("user_id", "123"), zap.String("ip", "192.168.1.1"))
 	logger.Warn("high memory usage", zap.Float64("usage_percent", 85.5))
 
-	sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout())
 
-	events := mockTransport.Events()
+	events := mockTransport.LogBatches()
 	require.Equal(t, 1, len(events))
 	require.Equal(t, 2, len(events[0].Logs))
 
@@ -453,9 +454,9 @@ func TestSentryCore_IntegrationWithTee(t *testing.T) {
 	logger.Warn("warning message")
 	logger.Error("error message")
 
-	sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout())
 
-	events := mockTransport.Events()
+	events := mockTransport.LogBatches()
 	require.Equal(t, 1, len(events))
 	require.Equal(t, 2, len(events[0].Logs))
 
@@ -476,9 +477,9 @@ func TestSentryCore_IntegrationWithSugaredLogger(t *testing.T) {
 		"status", 200,
 	)
 
-	sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout())
 
-	events := mockTransport.Events()
+	events := mockTransport.LogBatches()
 	require.Equal(t, 1, len(events))
 	require.NotEmpty(t, events[0].Logs)
 
@@ -497,8 +498,8 @@ func TestSentryCore_IntegrationWithSugaredLogger(t *testing.T) {
 func TestSentryCore_ContextField(t *testing.T) {
 	ctx, _ := newMockTransport()
 
-	span := sentry.StartSpan(ctx, "test.operation")
-	newCtx := span.Context()
+	spanCtx, span := sentry.StartSpan(ctx, "test.operation")
+	newCtx := spanCtx
 	defer span.Finish()
 
 	core := NewSentryCore(ctx, Option{
@@ -515,8 +516,8 @@ func TestSentryCore_ContextField(t *testing.T) {
 
 func TestSentryCore_ContextFieldWithOtherFields(t *testing.T) {
 	ctx, _ := newMockTransport()
-	span := sentry.StartSpan(ctx, "test.operation")
-	newCtx := span.Context()
+	spanCtx, span := sentry.StartSpan(ctx, "test.operation")
+	newCtx := spanCtx
 	defer span.Finish()
 
 	core := NewSentryCore(ctx, Option{
@@ -540,19 +541,19 @@ func TestSentryCore_ContextFieldPerCall(t *testing.T) {
 	ctx, mockTransport := newMockTransport()
 
 	requestCtx, _ := sentry.WithScope(ctx)
-	span := sentry.StartTransaction(requestCtx, "test-transaction")
+	spanCtx, span := sentry.StartSpan(requestCtx, "test-transaction")
 	defer span.Finish()
 
 	logger := zap.New(NewSentryCore(ctx, Option{
 		Level:        []zapcore.Level{zapcore.InfoLevel},
 		FlushTimeout: testutils.FlushTimeout(),
 	}))
-	logger.Info("linked", Context(span.Context()), zap.String("key", "value"))
+	logger.Info("linked", Context(spanCtx), zap.String("key", "value"))
 	logger.Info("not linked")
 	require.NoError(t, logger.Sync())
 
 	var logs []sentry.Log
-	for _, event := range mockTransport.Events() {
+	for _, event := range mockTransport.LogBatches() {
 		logs = append(logs, event.Logs...)
 	}
 	require.Len(t, logs, 2)
@@ -570,8 +571,8 @@ func TestSentryCore_ContextFieldPerCall(t *testing.T) {
 func TestSentryCore_ContextFieldInLogger(t *testing.T) {
 	ctx, mockTransport := newMockTransport()
 
-	span := sentry.StartTransaction(ctx, "test-transaction")
-	txnCtx := span.Context()
+	spanCtx, span := sentry.StartSpan(ctx, "test-transaction")
+	txnCtx := spanCtx
 	defer span.Finish()
 
 	logger := zap.New(NewSentryCore(context.Background(), Option{
@@ -581,7 +582,7 @@ func TestSentryCore_ContextFieldInLogger(t *testing.T) {
 	logger.Info("test message with trace context", zap.String("key", "value"))
 	require.NoError(t, logger.Sync())
 
-	events := mockTransport.Events()
+	events := mockTransport.LogBatches()
 	require.Equal(t, 1, len(events))
 	require.NotEmpty(t, events[0].Logs)
 
@@ -599,12 +600,12 @@ func TestSentryCore_ContextFieldInLogger(t *testing.T) {
 	scopeLogger := zap.New(NewSentryCore(ctx, Option{Level: []zapcore.Level{zapcore.InfoLevel}, FlushTimeout: testutils.FlushTimeout()})).With(Context(scopeOnly))
 	scopeLogger.Info("scope only")
 	require.NoError(t, scopeLogger.Sync())
-	require.Len(t, mockTransport.Events(), 2)
+	require.Len(t, mockTransport.LogBatches(), 2)
 
 	noop := sentry.ContextWithClient(context.Background(), sentry.NewNoopClient())
 	noopLogger := zap.New(NewSentryCore(ctx, Option{Level: []zapcore.Level{zapcore.InfoLevel}, FlushTimeout: testutils.FlushTimeout()})).With(Context(noop))
 	noopLogger.Info("suppressed")
 	require.Error(t, noopLogger.Sync())
-	sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout())
-	require.Len(t, mockTransport.Events(), 2)
+	testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout())
+	require.Len(t, mockTransport.LogBatches(), 2)
 }

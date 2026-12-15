@@ -54,23 +54,22 @@ func (m *mockClientStream) RecvMsg(msg any) error {
 	return nil
 }
 
-func initMockTransport(t *testing.T) *sentry.MockTransport {
+func initMockTransport(t *testing.T) *sentrytest.Transport {
 	t.Helper()
-	transport := &sentry.MockTransport{}
+	transport := &sentrytest.Transport{}
 	require.NoError(t, sentry.Init(sentry.ClientOptions{
 		Transport:        transport,
 		DataCollection:   &sentry.DataCollection{},
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
+		TracesSampleRate: new(1.0),
 	}))
 	return transport
 }
 
-func spanStatusCode(t *testing.T, transport *sentry.MockTransport) int {
+func spanStatusCode(t *testing.T, transport *sentrytest.Transport) int {
 	t.Helper()
-	events := transport.Events()
-	require.Len(t, events, 1)
-	for _, span := range events[0].Spans {
+	transactions := transport.Transactions()
+	require.Len(t, transactions, 1)
+	for _, span := range transactions[0].Spans {
 		if span.Op == "rpc.client" {
 			return int(span.Data["rpc.grpc.status_code"].(float64))
 		}
@@ -80,8 +79,8 @@ func spanStatusCode(t *testing.T, transport *sentry.MockTransport) int {
 }
 
 func startClientTransaction(base context.Context) (context.Context, *sentry.Span) {
-	transaction := sentry.StartTransaction(base, "test client transaction")
-	return transaction.Context(), transaction
+	transactionCtx, transaction := sentry.StartSpan(base, "test client transaction")
+	return transactionCtx, transaction
 }
 
 func requireUnaryClientBaggagePropagation(
@@ -107,7 +106,7 @@ func requireUnaryClientBaggagePropagation(
 
 	require.NoError(t, err)
 	transaction.Finish()
-	sentry.Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
 	assert.Equal(t, int(codes.OK), spanStatusCode(t, transport))
 }
 
@@ -150,7 +149,7 @@ func TestUnaryClientInterceptor(t *testing.T) {
 			err := interceptor(ctx, "/test.TestService/Method", struct{}{}, struct{}{}, nil, tc.invoker)
 			tc.assertErr(t, err)
 			transaction.Finish()
-			sentry.Flush(testutils.FlushTimeout())
+			testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
 
 			assert.Equal(t, int(tc.wantCode), spanStatusCode(t, transport))
 		})
@@ -183,7 +182,7 @@ func TestUnaryClientInterceptor_ReplacesExistingTraceHeaders(t *testing.T) {
 
 	require.NoError(t, err)
 	transaction.Finish()
-	sentry.Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
 	assert.Equal(t, int(codes.OK), spanStatusCode(t, transport))
 }
 
@@ -212,7 +211,7 @@ func TestUnaryClientInterceptor_PropagatesScopeWithoutSpan(t *testing.T) {
 	}{
 		{name: "generated", existing: []string{"othervendor=value", "sentry-release=old,sentry-extra=stale"}},
 		{name: "frozen empty", continued: true, existing: []string{"othervendor=value", "sentry-release=old,sentry-extra=stale"}, want: "othervendor=value"},
-		{name: "frozen baggage without trace ID", continued: true, existing: []string{"othervendor=value", "sentry-release=old,sentry-extra=stale"}, incoming: "sentry-public_key=upstream", want: "sentry-public_key=upstream,othervendor=value"},
+		{name: "frozen baggage without trace ID", continued: true, existing: []string{"othervendor=value", "sentry-release=old,sentry-extra=stale"}, incoming: "sentry-sample_rand=0.5", want: "sentry-sample_rand=0.5,othervendor=value"},
 		{name: "frozen empty with malformed baggage", continued: true, existing: []string{"not-valid"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -220,7 +219,8 @@ func TestUnaryClientInterceptor_PropagatesScopeWithoutSpan(t *testing.T) {
 			f := sentrytest.NewFixture(t, sentrytest.WithClientOptions(sentry.ClientOptions{Release: "scope-release"}))
 			ctx := f.NewContext(context.Background())
 			if test.continued {
-				sentry.StartTransaction(ctx, "incoming", sentry.ContinueFromHeaders("11111111111111111111111111111111-2222222222222222-1", test.incoming)).Finish()
+				_, transaction := sentry.StartSpan(ctx, "incoming", sentry.ContinueFromHeaders("11111111111111111111111111111111-2222222222222222-1", test.incoming))
+				transaction.Finish()
 			}
 			wantTrace := sentry.GetTraceparent(ctx)
 			require.NotEmpty(t, wantTrace)
@@ -245,7 +245,7 @@ func TestUnaryClientInterceptor_PropagatesScopeWithoutSpan(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, test.existing, original.Get(sentry.SentryBaggageHeader))
 			f.Flush()
-			require.Empty(t, f.Events())
+			require.Empty(t, f.Envelopes())
 		})
 	}
 }
@@ -339,7 +339,7 @@ func TestStreamClientInterceptor(t *testing.T) {
 			}
 
 			transaction.Finish()
-			sentry.Flush(testutils.FlushTimeout())
+			testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
 			assert.Equal(t, int(tc.wantCode), spanStatusCode(t, transport))
 		})
 	}
@@ -359,7 +359,7 @@ func TestStreamClientInterceptor_FinishesNonServerStreamingResponseOnFirstRecv(t
 	require.NoError(t, stream.RecvMsg(nil))
 
 	transaction.Finish()
-	sentry.Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
 	assert.Equal(t, int(codes.OK), spanStatusCode(t, transport))
 }
 
@@ -382,7 +382,7 @@ func TestStreamClientInterceptor_CloseSendWaitsForRecvMsg(t *testing.T) {
 
 	require.NoError(t, stream.RecvMsg(nil))
 	transaction.Finish()
-	sentry.Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
 	assert.Equal(t, int(codes.OK), spanStatusCode(t, transport))
 }
 
@@ -411,7 +411,7 @@ func TestStreamClientInterceptor_SendMsgEOFWaitsForRecvMsgStatus(t *testing.T) {
 	assert.Equal(t, codes.Unavailable, status.Code(err))
 
 	transaction.Finish()
-	sentry.Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
 	assert.Equal(t, int(codes.Unavailable), spanStatusCode(t, transport))
 }
 
@@ -439,7 +439,6 @@ func TestStreamClientInterceptor_FinishesOnContextCancellation(t *testing.T) {
 		fixture.Flush()
 		assert.Equal(t, int(codes.Canceled), spanStatusCode(t, fixture.Transport))
 	}, sentrytest.WithClientOptions(sentry.ClientOptions{
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
+		TracesSampleRate: new(1.0),
 	}))
 }

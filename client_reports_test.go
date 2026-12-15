@@ -39,7 +39,7 @@ func TestClientReports_CustomTransport(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			client, err := NewClient(ClientOptions{
 				DisableClientReports: tt.disabled,
-				Transport: &wrappedTransport{Transport: &NoopTransport{}, send: func(context.Context, *protocol.Envelope) error {
+				Transport: &wrappedTransport{Transport: &noopTransport{}, send: func(context.Context, *protocol.Envelope) error {
 					return tt.err
 				}},
 				BeforeSend: func(event *Event, _ *EventHint) *Event {
@@ -53,8 +53,8 @@ func TestClientReports_CustomTransport(t *testing.T) {
 			defer client.Close()
 			ctx, _ := WithScope(context.Background())
 			client.CaptureMessage(ctx, "drop")
-			require.NotNil(t, client.CaptureMessage(ctx, "send"))
-			client.Flush(testutils.FlushTimeout())
+			require.NotEmpty(t, client.CaptureMessage(ctx, "send"))
+			testutils.FlushWithTimeout(client, testutils.FlushTimeout())
 			pending := client.reports.TakeReport()
 			if tt.disabled {
 				require.Nil(t, pending)
@@ -67,6 +67,34 @@ func TestClientReports_CustomTransport(t *testing.T) {
 			}, pending.DiscardedEvents)
 		})
 	}
+}
+
+func TestClientReports_TrimmedSpans(t *testing.T) {
+	t.Parallel()
+	transport := &MockTransport{}
+	client, err := NewClient(ClientOptions{
+		Transport: transport,
+		BeforeSendTransaction: func(tx *Transaction, _ *EventHint) *Transaction {
+			tx.Spans = tx.Spans[:1]
+			return tx
+		},
+	})
+	require.NoError(t, err)
+	defer client.Close()
+	client.captureTransaction(context.Background(), &Transaction{Spans: []*TransactionSpan{{}, {}, {}}}, nil)
+	require.True(t, testutils.FlushWithTimeout(client, testutils.FlushTimeout()))
+
+	var got report.ClientReport
+	for _, envelope := range transport.Envelopes() {
+		for _, item := range envelope.Items {
+			if item.Header.Type == protocol.EnvelopeItemTypeClientReport {
+				require.NoError(t, json.Unmarshal(item.Payload, &got))
+			}
+		}
+	}
+	require.Equal(t, []report.DiscardedEvent{
+		{Reason: report.ReasonBeforeSend, Category: ratelimit.CategorySpan, Quantity: 2},
+	}, got.DiscardedEvents)
 }
 
 // TestClientReports_Integration tests that client reports are properly generated
@@ -109,7 +137,7 @@ func TestClientReports_Integration(t *testing.T) {
 				Dsn:                  dsn,
 				Transport:            tt.transport,
 				DisableClientReports: tt.disabled,
-				SampleRate:           1.0,
+				SampleRate:           new(1.0),
 				BeforeSend: func(event *Event, _ *EventHint) *Event {
 					if event.Message == "drop-me" {
 						event.Attachments = nil
@@ -117,8 +145,8 @@ func TestClientReports_Integration(t *testing.T) {
 					}
 					return event
 				},
-				BeforeSendTransaction: func(event *Event, _ *EventHint) *Event {
-					event.Spans = nil
+				BeforeSendTransaction: func(tx *Transaction, _ *EventHint) *Transaction {
+					tx.Spans = nil
 					return nil
 				},
 				BeforeSendLog: func(log *Log) *Log {
@@ -143,14 +171,10 @@ func TestClientReports_Integration(t *testing.T) {
 			ctx, _ := WithScope(context.Background())
 			ctx = ContextWithClient(ctx, c)
 			c.CaptureEvent(ctx, &Event{Message: "drop-me", Attachments: []*Attachment{{Payload: []byte("abc")}}})
-			c.CaptureEvent(ctx, &Event{Type: transactionType, Spans: []*Span{{}, {}}})
+			c.captureTransaction(ctx, &Transaction{Spans: []*TransactionSpan{{}, {}}}, nil)
 			NewLogger(ctx).Info().String("key", "value").Emit("drop-me")
 			NewMeter(ctx).Count("drop-me", 1)
 			processorCtx, processorScope := WithScope(ctx)
-			processorScope.AddEventProcessor(func(event *Event, _ *EventHint) *Event {
-				event.Spans = nil // only transactions count spans
-				return event
-			})
 			processorScope.AddEventProcessor(func(event *Event, _ *EventHint) *Event {
 				if event.Message == "processor-drop" {
 					event.Attachments = nil
@@ -158,11 +182,11 @@ func TestClientReports_Integration(t *testing.T) {
 				}
 				return event
 			})
-			c.CaptureEvent(processorCtx, &Event{Message: "processor-drop", Spans: []*Span{{}}, Attachments: []*Attachment{{Payload: []byte("abc")}}})
+			c.CaptureEvent(processorCtx, &Event{Message: "processor-drop", Attachments: []*Attachment{{Payload: []byte("abc")}}})
 			if !tt.reportOnly {
 				c.CaptureMessage(ctx, "hi")
 			}
-			require.True(t, c.Flush(testutils.FlushTimeout()))
+			require.True(t, testutils.FlushWithTimeout(c, testutils.FlushTimeout()))
 
 			if tt.disabled {
 				mu.Lock()
@@ -242,16 +266,20 @@ func TestClientReports_DiscardCounts(t *testing.T) {
 		item telemetry.Item
 		want telemetry.DiscardCounts
 	}{
-		{"empty log", &Log{},
+		{"empty log", logItem{&Log{}},
 			telemetry.DiscardCounts{ratelimit.CountLog: 1, ratelimit.CountLogByte: 1}},
-		{"log", &Log{Body: "user logged in", Level: LogLevelInfo, Timestamp: time.Now(), Attributes: attrs},
+		{"log", logItem{&Log{Body: "user logged in", Level: LogLevelInfo, Timestamp: time.Now(), Attributes: attrs}},
 			telemetry.DiscardCounts{ratelimit.CountLog: 1, ratelimit.CountLogByte: 14 + attrsSize}},
-		{"metric", &Metric{Name: "http.requests", Type: MetricTypeCounter, Value: Int64MetricValue(7), Attributes: attrs},
+		{"metric", metricItem{&Metric{Name: "http.requests", Type: MetricTypeCounter, Value: Int64MetricValue(7), Attributes: attrs}},
 			telemetry.DiscardCounts{ratelimit.CountTraceMetric: 1, ratelimit.CountTraceMetricByte: 13 + 8 + attrsSize}},
-		{"transaction", &Event{Type: transactionType, Spans: []*Span{{}, {}}},
+		{"check-in", &checkInItem{},
+			telemetry.DiscardCounts{ratelimit.CountMonitor: 1}},
+		{"transaction", &transactionItem{Transaction: Transaction{Spans: []*TransactionSpan{{}, {}}}},
 			telemetry.DiscardCounts{ratelimit.CountTransaction: 1, ratelimit.CountSpan: 3}},
-		{"error with attachments", &Event{Attachments: []*Attachment{{Payload: []byte("abc")}, {Payload: []byte("de")}}},
-			telemetry.DiscardCounts{ratelimit.CountError: 1, ratelimit.CountAttachment: 5}},
+		{"error with attachments", eventItem{Event: &Event{
+			Attachments: []*Attachment{{Payload: []byte("abc")}, {Payload: []byte("de")}},
+			sdkMetaData: sdkMetaData{scopeAttachments: []*Attachment{{Payload: []byte("scope")}}},
+		}}, telemetry.DiscardCounts{ratelimit.CountError: 1, ratelimit.CountAttachment: 10}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

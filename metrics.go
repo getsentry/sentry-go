@@ -70,7 +70,14 @@ func (m *sentryMeter) emit(ctx context.Context, metricType MetricType, name stri
 	}
 	var options meterOptions
 	for _, option := range opts {
-		option(&options)
+		// A type switch, not a dynamic call: the receiver of an interface
+		// method call escapes, which would move every option to the heap.
+		switch option := option.(type) {
+		case unitOption:
+			option.applyMeter(&options)
+		case attributesOption:
+			option.applyMeter(&options)
+		}
 	}
 	scope, fallbackCtx := scopeAndTraceFallback(ctx, m.fallbackCtx)
 

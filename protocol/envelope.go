@@ -186,18 +186,6 @@ func NewEnvelopeItem(itemType EnvelopeItemType, payload []byte) *EnvelopeItem {
 	}
 }
 
-// NewTransactionItem creates a new envelope item for a transaction.
-func NewTransactionItem(payload []byte) *EnvelopeItem {
-	length := len(payload)
-	return &EnvelopeItem{
-		Header: &EnvelopeItemHeader{
-			Type:   EnvelopeItemTypeTransaction,
-			Length: &length,
-		},
-		Payload: payload,
-	}
-}
-
 // NewAttachmentItem creates a new envelope item for an attachment.
 // Parameters: filename, contentType, payload.
 func NewAttachmentItem(filename, contentType string, payload []byte) *EnvelopeItem {

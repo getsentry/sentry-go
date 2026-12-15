@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/internal/sentrytest"
 	"github.com/getsentry/sentry-go/internal/testutils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -159,10 +160,10 @@ func customAttrFromContext(context.Context) []slog.Attr {
 	return []slog.Attr{slog.String("custom", "attr")}
 }
 
-func newMockTransport(t *testing.T) (context.Context, *sentry.MockTransport) {
+func newMockTransport(t *testing.T) (context.Context, *sentrytest.Transport) {
 	t.Helper()
 	ctx := context.Background()
-	mockTransport := &sentry.MockTransport{}
+	mockTransport := &sentrytest.Transport{}
 	mockClient, err := sentry.NewClient(sentry.ClientOptions{
 		Dsn:       "https://public@example.com/1",
 		Transport: mockTransport,
@@ -207,9 +208,9 @@ func TestSentryHandlerAttrToSentryAttr(t *testing.T) {
 			}.NewSentryHandler(ctx)
 			logger := slog.New(handler)
 			logger.InfoContext(ctx, "test message", tt.attr...)
-			require.True(t, sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout()))
+			require.True(t, testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout()))
 
-			gotEvents := mockTransport.Events()
+			gotEvents := mockTransport.LogBatches()
 			require.Len(t, gotEvents, 1)
 			require.Len(t, gotEvents[0].Logs, 1)
 			assert.Equal(t, "test message", gotEvents[0].Logs[0].Body)
@@ -238,9 +239,9 @@ func TestSentryHandlerAttrFromContext(t *testing.T) {
 	logger := slog.New(handler)
 
 	logger.InfoContext(ctx, "test message")
-	require.True(t, sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout()))
+	require.True(t, testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout()))
 
-	gotEvents := mockTransport.Events()
+	gotEvents := mockTransport.LogBatches()
 	require.Len(t, gotEvents, 1)
 	require.Len(t, gotEvents[0].Logs, 1)
 	value, found := gotEvents[0].Logs[0].Attributes["userID"]
@@ -250,15 +251,15 @@ func TestSentryHandlerAttrFromContext(t *testing.T) {
 
 func TestSentryHandlerPreservesConfiguredActiveSpan(t *testing.T) {
 	ctx, mockTransport := newMockTransport(t)
-	span := sentry.StartSpan(ctx, "configured-operation")
+	spanCtx, span := sentry.StartSpan(ctx, "configured-operation")
 	defer span.Finish()
 
-	handler := Option{LogLevel: []slog.Level{slog.LevelInfo}}.NewSentryHandler(span.Context())
+	handler := Option{LogLevel: []slog.Level{slog.LevelInfo}}.NewSentryHandler(spanCtx)
 	logger := slog.New(handler)
 	logger.Info("configured span log")
-	require.True(t, sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout()))
+	require.True(t, testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout()))
 
-	events := mockTransport.Events()
+	events := mockTransport.LogBatches()
 	require.Len(t, events, 1)
 	require.Len(t, events[0].Logs, 1)
 	assert.Equal(t, span.TraceID, events[0].Logs[0].TraceID)
@@ -285,9 +286,9 @@ func TestSentryHandlerWithAttrsAndGroup(t *testing.T) {
 	nestedLogger.InfoContext(ctx, "test with nested groups and attrs", "direct_attr", "direct_value")
 	baseLogger.InfoContext(ctx, "should not have attrs and groups")
 
-	require.True(t, sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout()))
+	require.True(t, testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout()))
 
-	gotEvents := mockTransport.Events()
+	gotEvents := mockTransport.LogBatches()
 	require.Len(t, gotEvents, 1)
 	require.Len(t, gotEvents[0].Logs, 2)
 	assert.Equal(t, "test with nested groups and attrs", gotEvents[0].Logs[0].Body)
@@ -335,9 +336,9 @@ func TestSentryHandlerLogLevels(t *testing.T) {
 			logger := slog.New(handler)
 
 			tt.logFunc(ctx, logger, tt.message)
-			require.True(t, sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout()))
+			require.True(t, testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout()))
 
-			gotEvents := mockTransport.Events()
+			gotEvents := mockTransport.LogBatches()
 			require.Len(t, gotEvents, 1)
 			require.Len(t, gotEvents[0].Logs, 1)
 			assert.Equal(t, tt.message, gotEvents[0].Logs[0].Body)
@@ -362,9 +363,9 @@ func TestSentryHandlerReplaceAttr(t *testing.T) {
 
 	logger := slog.New(handler)
 	logger.InfoContext(ctx, "replace test", "foo", "bar", "num", 123)
-	require.True(t, sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout()))
+	require.True(t, testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout()))
 
-	gotEvents := mockTransport.Events()
+	gotEvents := mockTransport.LogBatches()
 	require.Len(t, gotEvents, 1)
 	require.Len(t, gotEvents[0].Logs, 1)
 
@@ -391,10 +392,10 @@ func TestSentryHandlerReplaceAttrKeepsGroupedHandlerAttrs(t *testing.T) {
 	logger := slog.New(handler).With(slog.Group("request", slog.String("user", "alice")))
 	logger.InfoContext(ctx, "first")
 	logger.InfoContext(ctx, "second")
-	require.True(t, sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout()))
+	require.True(t, testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout()))
 
 	var logs []sentry.Log
-	for _, event := range mockTransport.Events() {
+	for _, event := range mockTransport.LogBatches() {
 		logs = append(logs, event.Logs...)
 	}
 	assert.Equal(t, 2, len(logs))
@@ -417,9 +418,9 @@ func TestSentryHandlerConcurrentGroupedAttrs(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	require.True(t, sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout()))
+	require.True(t, testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout()))
 
-	for _, event := range mockTransport.Events() {
+	for _, event := range mockTransport.LogBatches() {
 		for _, entry := range event.Logs {
 			assert.Equal(t, "42", entry.Attributes["request.user.id"].AsInterface())
 		}
@@ -435,9 +436,9 @@ func TestSentryHandlerAddSource(t *testing.T) {
 
 	logger := slog.New(handler)
 	logger.InfoContext(ctx, "test with source")
-	require.True(t, sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout()))
+	require.True(t, testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout()))
 
-	gotEvents := mockTransport.Events()
+	gotEvents := mockTransport.LogBatches()
 	require.Len(t, gotEvents, 1)
 	require.Len(t, gotEvents[0].Logs, 1)
 
@@ -471,9 +472,9 @@ func TestSentryHandlerCustomLogLevels(t *testing.T) {
 			logger := slog.New(handler)
 
 			logger.LogAttrs(ctx, tt.customLevel, "test message with custom level", slog.String("level_name", tt.name))
-			require.True(t, sentry.ClientFromContext(ctx).Flush(testutils.FlushTimeout()))
+			require.True(t, testutils.FlushWithTimeout(sentry.ClientFromContext(ctx), testutils.FlushTimeout()))
 
-			gotEvents := mockTransport.Events()
+			gotEvents := mockTransport.LogBatches()
 			require.Len(t, gotEvents, 1)
 			require.Len(t, gotEvents[0].Logs, 1)
 			assert.Equal(t, "test message with custom level", gotEvents[0].Logs[0].Body)

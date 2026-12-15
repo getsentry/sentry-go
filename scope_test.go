@@ -122,7 +122,7 @@ func TestScopeSettersOnCapturedEvent(t *testing.T) {
 			test.setup(scope)
 			client, transport := newCaptureTestClient(t, ClientOptions{})
 			ctx := ContextWithScope(ContextWithClient(context.Background(), client), scope)
-			require.NotNil(t, CaptureEvent(ctx, NewEvent()))
+			require.NotEmpty(t, CaptureEvent(ctx, NewEvent()))
 			got := requireSingleEvent(t, transport)
 
 			delete(got.Contexts, "trace")
@@ -175,7 +175,7 @@ func TestCopyToEventReleasesReadLockAfterPanic(t *testing.T) {
 func TestAddBreadcrumbDefaultLimit(t *testing.T) {
 	scope := NewScope()
 	for range 101 {
-		scope.AddBreadcrumb(&Breadcrumb{Timestamp: testNow, Message: "test"}, defaultMaxBreadcrumbs)
+		AddBreadcrumb(ContextWithScope(context.Background(), scope), &Breadcrumb{Timestamp: testNow, Message: "test"})
 	}
 
 	if len(scope.breadcrumbs) != 100 {
@@ -183,10 +183,50 @@ func TestAddBreadcrumbDefaultLimit(t *testing.T) {
 	}
 }
 
+func TestAddBreadcrumbDisabled(t *testing.T) {
+	client, err := NewClient(ClientOptions{MaxBreadcrumbs: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := NewScope()
+	AddBreadcrumb(ContextWithClient(ContextWithScope(context.Background(), scope), client), &Breadcrumb{Message: "test"})
+
+	if len(scope.breadcrumbs) != 0 {
+		t.Errorf("got %d breadcrumbs, want 0", len(scope.breadcrumbs))
+	}
+}
+
+func TestAddBreadcrumbUsesGlobalClientOptions(t *testing.T) {
+	client, err := NewClient(ClientOptions{
+		MaxBreadcrumbs: 1,
+		BeforeBreadcrumb: func(breadcrumb *Breadcrumb, _ BreadcrumbHint) *Breadcrumb {
+			if breadcrumb.Message == "drop" {
+				return nil
+			}
+			return breadcrumb
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousClient := globalClientSnapshot()
+	setGlobalClient(client)
+	t.Cleanup(func() { setGlobalClient(previousClient) })
+
+	scope := NewScope()
+	for _, message := range []string{"first", "last", "drop"} {
+		AddBreadcrumb(ContextWithScope(context.Background(), scope), &Breadcrumb{Message: message})
+	}
+
+	if diff := cmp.Diff([]string{"last"}, breadcrumbMessages(scope.breadcrumbs)); diff != "" {
+		t.Errorf("breadcrumbs mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestAddBreadcrumbAddsTimestamp(t *testing.T) {
 	scope := NewScope()
 	before := time.Now()
-	scope.AddBreadcrumb(&Breadcrumb{Message: "test"}, defaultMaxBreadcrumbs)
+	AddBreadcrumb(ContextWithScope(context.Background(), scope), &Breadcrumb{Message: "test"})
 	after := time.Now()
 	ts := scope.breadcrumbs[0].Timestamp
 
@@ -249,7 +289,7 @@ func TestScopeChildOverrideInheritance(t *testing.T) {
 	scope.SetAttributes(attribute.String("foo", "baz"))
 	scope.SetLevel(LevelFatal)
 	scope.SetFingerprint([]string{"bar"})
-	scope.AddBreadcrumb(&Breadcrumb{Timestamp: testNow, Message: "bar"}, defaultMaxBreadcrumbs)
+	AddBreadcrumb(ContextWithScope(context.Background(), scope), &Breadcrumb{Timestamp: testNow, Message: "bar"})
 	scope.AddAttachment(&Attachment{Filename: "bar.txt", Payload: []byte("bar")})
 	scope.SetUser(User{ID: "bar"})
 	r1 := httptest.NewRequest("GET", "/bar", nil)
@@ -266,7 +306,7 @@ func TestScopeChildOverrideInheritance(t *testing.T) {
 	clone.SetAttributes(attribute.String("foo", "bar"))
 	clone.SetLevel(LevelDebug)
 	clone.SetFingerprint([]string{"foo"})
-	clone.AddBreadcrumb(&Breadcrumb{Timestamp: testNow, Message: "foo"}, defaultMaxBreadcrumbs)
+	AddBreadcrumb(ContextWithScope(context.Background(), clone), &Breadcrumb{Timestamp: testNow, Message: "foo"})
 	clone.AddAttachment(&Attachment{Filename: "foo.txt", Payload: []byte("foo")})
 	clone.SetUser(User{ID: "foo"})
 	r2 := httptest.NewRequest("GET", "/foo", nil)
@@ -338,7 +378,7 @@ func TestClearAndReconfigure(t *testing.T) {
 	scope.SetAttributes(attribute.String("foo", "bar"))
 	scope.SetLevel(LevelDebug)
 	scope.SetFingerprint([]string{"foo"})
-	scope.AddBreadcrumb(&Breadcrumb{Timestamp: testNow, Message: "foo"}, defaultMaxBreadcrumbs)
+	AddBreadcrumb(ContextWithScope(context.Background(), scope), &Breadcrumb{Timestamp: testNow, Message: "foo"})
 	scope.AddAttachment(&Attachment{Filename: "foo.txt", Payload: []byte("foo")})
 	scope.SetUser(User{ID: "foo"})
 	r := httptest.NewRequest("GET", "/foo", nil)
@@ -358,6 +398,19 @@ func TestClearAndReconfigure(t *testing.T) {
 	assertEqual(t, p, scope.propagationContext)
 }
 
+func TestAddAttachmentCopiesPayload(t *testing.T) {
+	client, transport := newCaptureTestClient(t, ClientOptions{})
+	ctx, scope := WithScope(ContextWithClient(context.Background(), client))
+	payload := []byte("original")
+	scope.AddAttachment(&Attachment{Filename: "file.txt", Payload: payload})
+	copy(payload, "mutated!")
+
+	CaptureMessage(ctx, "message")
+	if got := string(requireSingleEvent(t, transport).Attachments[0].Payload); got != "original" {
+		t.Errorf("attachment payload = %q, want %q", got, "original")
+	}
+}
+
 func TestClearAttachments(t *testing.T) {
 	scope := fillScopeWithData(NewScope())
 	scope.ClearAttachments()
@@ -371,7 +424,7 @@ func TestApplyToEventUsingEmptyEvent(t *testing.T) {
 
 	processedEvent := scope.ApplyToEvent(event, nil, nil)
 	assertEqual(t, len(processedEvent.Breadcrumbs), 1, "should use scope breadcrumbs")
-	assertEqual(t, len(processedEvent.Attachments), 1, "should use scope attachments")
+	assertEqual(t, len(processedEvent.sdkMetaData.scopeAttachments), 1, "should use scope attachments")
 	assertEqual(t, len(processedEvent.Tags), 1, "should use scope tags")
 	assertEqual(t, len(processedEvent.Contexts), 3, "should use scope contexts")
 	assertEqual(t, processedEvent.User, scope.user, "should use scope user")
@@ -383,7 +436,7 @@ func TestApplyToEventUsingEmptyEvent(t *testing.T) {
 }
 
 func TestApplyToEventUsesClientPIISettingsForRequest(t *testing.T) {
-	currentClient, err := NewClient(ClientOptions{Dsn: "https://key@sentry.io/1", SendDefaultPII: true})
+	currentClient, err := NewClient(ClientOptions{Dsn: "https://key@sentry.io/1", DataCollection: &DataCollection{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +457,7 @@ func TestApplyToEventUsesClientPIISettingsForRequest(t *testing.T) {
 	requestClient, err := NewClient(ClientOptions{
 		Dsn: "https://key@sentry.io/1",
 		DataCollection: &DataCollection{
-			UserInfo: Set(false),
+			UserInfo: new(false),
 		},
 	})
 	if err != nil {

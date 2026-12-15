@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/internal/util"
 	"github.com/gin-gonic/gin"
 )
 
@@ -76,14 +77,14 @@ func (h *handler) handle(c *gin.Context) {
 		sentry.WithSpanOrigin(sentry.SpanOriginGin),
 	}
 
-	transaction := sentry.StartTransaction(
-		ctx,
-		fmt.Sprintf("%s %s", c.Request.Method, transactionName),
-		options...,
-	)
+	var transaction *sentry.Span
 
 	if created {
-		ctx = transaction.Context()
+		ctx, transaction = sentry.StartSpan(
+			ctx,
+			fmt.Sprintf("%s %s", c.Request.Method, transactionName),
+			options...,
+		)
 		transaction.SetData("http.request.method", c.Request.Method)
 		defer func() {
 			status := c.Writer.Status()
@@ -103,10 +104,10 @@ func (h *handler) handle(c *gin.Context) {
 func (h *handler) recoverWithSentry(r *http.Request) {
 	if err := recover(); err != nil {
 		if !isBrokenPipeError(err) {
-			ctx := context.WithValue(r.Context(), sentry.RequestContextKey, r)
+			ctx := r.Context()
 			eventID := sentry.Recover(ctx, err)
-			if eventID != nil && h.waitForDelivery {
-				sentry.ClientFromContext(ctx).Flush(h.timeout)
+			if eventID != "" && h.waitForDelivery {
+				util.FlushWithTimeout(sentry.ClientFromContext(ctx), h.timeout)
 			}
 		}
 		if h.repanic {

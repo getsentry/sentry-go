@@ -43,7 +43,7 @@ const (
 // structure of timed operations. The span tree makes up a transaction event
 // that is sent to Sentry when the root span is finished.
 //
-// Spans must be started with either StartSpan or Span.StartChild.
+// Spans must be started with StartSpan.
 type Span struct {
 	TraceID      TraceID           `json:"trace_id"`
 	SpanID       SpanID            `json:"span_id"`
@@ -79,51 +79,31 @@ type Span struct {
 	finishOnce sync.Once
 	// explicitSampled is a flag for configuring sampling by using `WithSpanSampled` option.
 	explicitSampled Sampled
-	// Pre-serialized copies of mutable fields, set by MakeSerializationSafe.
-	serializedTags    json.RawMessage
-	serializedData    json.RawMessage
-	serializationSafe bool
 }
 
 // TraceParentContext describes the context of a (remote) parent span.
 //
 // The context is normally extracted from a received "sentry-trace" header and
 // used to initialize a new transaction.
-//
-// Note: the name might be not the best one. It was taken mostly to stay aligned
-// with other SDKs, and it alludes to W3C "traceparent" header (https://www.w3.org/TR/trace-context/),
-// which serves a similar purpose to "sentry-trace". We should eventually consider
-// making this type internal-only and give it a better name.
 type TraceParentContext struct {
 	TraceID      TraceID
 	ParentSpanID SpanID
 	Sampled      Sampled
 }
 
-// TODO: make Span.Tags and Span.Data opaque types (struct{unexported []slice}).
-// An opaque type allows us to add methods and make it more convenient to use
-// than maps, because maps require careful nil checks to use properly or rely on
-// explicit initialization for every span, even when there might be no
-// tags/data. For Span.Data, must gracefully handle values that cannot be
-// marshaled into JSON (see transport.go:getRequestBodyFromEvent).
-
-// StartSpan starts a new span to describe an operation. The new span will be a
-// child of the last span stored in ctx, if any.
-//
-// One or more options can be used to modify the span properties. Typically one
-// option as a function literal is enough. Combining multiple options can be
-// useful to define and reuse specific properties with named functions.
+// StartSpan starts a span and returns a context carrying it. The span is a
+// child of the span carried by ctx, if any. For a root span, name is the
+// transaction name; for a child span, it is the description.
 //
 // Caller should call the Finish method on the span to mark its end. Finishing a
 // root span sends the span and all of its children, recursively, as a
 // transaction to Sentry.
-func StartSpan(ctx context.Context, operation string, options ...SpanOption) *Span {
+func StartSpan(ctx context.Context, name string, options ...SpanOption) (context.Context, *Span) {
 	parent, hasParent := ctx.Value(spanContextKey{}).(*Span)
 	client := ClientFromContext(ctx)
 	var span Span
 	span = Span{
 		// defaults
-		Op:        operation,
 		StartTime: time.Now(),
 		Sampled:   SampledUndefined,
 
@@ -134,10 +114,12 @@ func StartSpan(ctx context.Context, operation string, options ...SpanOption) *Sp
 	rand.Read(span.SpanID[:])
 
 	if hasParent {
+		span.Description = name
 		span.TraceID = parent.TraceID
 		span.ParentSpanID = parent.SpanID
 		span.Origin = parent.Origin
 	} else {
+		span.Name = name
 		// Only set the Source if this is a transaction
 		span.Source = SourceCustom
 		span.Origin = SpanOriginManual
@@ -183,7 +165,7 @@ func StartSpan(ctx context.Context, operation string, options ...SpanOption) *Sp
 
 	// Apply options to override defaults.
 	for _, option := range options {
-		option(&span)
+		option.applySpan(&span)
 	}
 
 	span.Sampled = span.sample(client)
@@ -200,7 +182,7 @@ func StartSpan(ctx context.Context, operation string, options ...SpanOption) *Sp
 		scope.keepSamplingDecision(span.TraceID, span.Sampled, span.dynamicSamplingContext)
 	}
 
-	return &span
+	return span.ctx, &span
 }
 
 // continueTrace makes a root span part of the trace described by propagation.
@@ -223,57 +205,23 @@ func (s *Span) Finish() {
 // Context returns the context containing the span.
 func (s *Span) Context() context.Context { return s.ctx }
 
-// StartChild starts a new child span.
-//
-// The call span.StartChild(operation, options...) is a shortcut for
-// StartSpan(span.Context(), operation, options...).
-func (s *Span) StartChild(operation string, options ...SpanOption) *Span {
-	return StartSpan(s.Context(), operation, options...)
-}
-
-// makeSerializationSafe pre-serializes user mutable fields.
-func (s *Span) makeSerializationSafe() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if len(s.Tags) > 0 {
-		if b, err := json.Marshal(s.Tags); err == nil {
-			s.serializedTags = b
-		}
-	}
-	if len(s.Data) > 0 {
-		if b, err := json.Marshal(s.Data); err == nil {
-			s.serializedData = b
-		}
-	}
-
-	s.serializationSafe = true
-}
-
-// MarshalJSON emits the span using pre-serialized fields if available.
-func (s *Span) MarshalJSON() ([]byte, error) {
+// detached returns a copy of the span's payload that s no longer writes to.
+func (s *Span) detached() *TransactionSpan {
 	s.mu.RLock()
-	serializationSafe := s.serializationSafe
-	serializedTags := s.serializedTags
-	serializedData := s.serializedData
-	s.mu.RUnlock()
-
-	if !serializationSafe {
-		type span Span
-		return json.Marshal((*span)(s))
+	defer s.mu.RUnlock()
+	return &TransactionSpan{
+		TraceID:      s.TraceID,
+		SpanID:       s.SpanID,
+		ParentSpanID: s.ParentSpanID,
+		Op:           s.Op,
+		Description:  s.Description,
+		Status:       s.Status,
+		Tags:         maps.Clone(s.Tags),
+		StartTime:    s.StartTime,
+		EndTime:      s.EndTime,
+		Data:         maps.Clone(s.Data),
+		Origin:       s.Origin,
 	}
-
-	type span Span
-	type safeSpan struct {
-		*span
-		Tags json.RawMessage `json:"tags,omitempty"`
-		Data json.RawMessage `json:"data,omitempty"`
-	}
-	return json.Marshal(safeSpan{
-		span: (*span)(s),
-		Tags: serializedTags,
-		Data: serializedData,
-	})
 }
 
 // SetTag sets a tag on the span. It is recommended to use SetTag instead of
@@ -332,7 +280,7 @@ func (s *Span) GetTransaction() *Span {
 	spanRecorder := s.spanRecorder()
 	if spanRecorder == nil {
 		// This probably means that the Span was created manually (not via
-		// StartTransaction/StartSpan or StartChild).
+		// StartSpan).
 		// Return "nil" to indicate that it's not a normal situation.
 		return nil
 	}
@@ -413,24 +361,6 @@ func (s *Span) dynamicSamplingContextForPropagation() DynamicSamplingContext {
 	}
 }
 
-// SetDynamicSamplingContext sets the given dynamic sampling context on the
-// current transaction. Once the DSC has been propagated or sent, it is frozen
-// and later calls leave it unchanged. The supplied entries are copied.
-func (s *Span) SetDynamicSamplingContext(dsc DynamicSamplingContext) {
-	if !s.IsTransaction() {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.dynamicSamplingContext.IsFrozen() {
-		return
-	}
-	if !frozenDSCMatchesTrace(dsc, s.TraceID) {
-		dsc = DynamicSamplingContext{Frozen: true}
-	}
-	s.dynamicSamplingContext = DynamicSamplingContext{Entries: maps.Clone(dsc.Entries), Frozen: dsc.Frozen}
-}
-
 // shouldIgnoreStatusCode checks if the transaction should be ignored based on HTTP status code.
 func (s *Span) shouldIgnoreStatusCode(client *Client) bool {
 	if !s.IsTransaction() {
@@ -498,7 +428,7 @@ func (s *Span) doFinish() {
 	}
 
 	client := ClientFromContext(s.ctx)
-	if !client.IsEnabled() || !client.options.EnableTracing {
+	if !client.IsEnabled() || !client.options.tracingEnabled() {
 		return
 	}
 	if s.shouldIgnoreStatusCode(client) {
@@ -510,12 +440,12 @@ func (s *Span) doFinish() {
 		transactionDiscardCounts(uint64(len(children))).Record(client.reports, report.ReasonSampleRate)
 		return
 	}
-	event := s.toEvent()
+	dsc := s.dynamicSamplingContextForPropagation()
 
 	// TODO(tracing): add breadcrumbs
 	// (see https://github.com/getsentry/sentry-python/blob/f6f3525f8812f609/sentry_sdk/tracing.py#L372)
 
-	client.capture(s.ctx, event, resolveCaptureOptions(s.ctx))
+	client.captureTransaction(s.ctx, s.toTransaction(), dsc.Entries)
 }
 
 // sentryTracePattern matches either
@@ -570,14 +500,14 @@ func (s *Span) sample(client *Client) Sampled {
 	}
 	// https://develop.sentry.dev/sdk/performance/#sampling
 	// #1 tracing is not enabled.
-	if !clientOptions.EnableTracing {
-		debuglog.Printf("Dropping transaction: EnableTracing is set to %t", clientOptions.EnableTracing)
+	if !clientOptions.tracingEnabled() {
+		debuglog.Printf("Dropping transaction: tracing is disabled")
 		return s.Sampled
 	}
 
-	// #2 explicit sampling decision via StartSpan/StartTransaction options.
+	// #2 explicit sampling decision via StartSpan options.
 	if s.explicitSampled != SampledUndefined {
-		debuglog.Printf("Using explicit sampling decision from StartSpan/StartTransaction: %v", s.explicitSampled)
+		debuglog.Printf("Using explicit sampling decision from StartSpan: %v", s.explicitSampled)
 		switch s.explicitSampled {
 		case SampledTrue:
 			s.sampleRate = 1.0
@@ -590,9 +520,7 @@ func (s *Span) sample(client *Client) Sampled {
 	// #3 use TracesSampler from ClientOptions.
 	sampler := clientOptions.TracesSampler
 	parentSampled := SampledUndefined
-	if s.parent != nil {
-		parentSampled = s.parent.Sampled
-	} else if s.ParentSpanID != zeroSpanID {
+	if s.ParentSpanID != zeroSpanID {
 		parentSampled = s.Sampled
 	}
 	var parentSampleRate *float64
@@ -603,13 +531,12 @@ func (s *Span) sample(client *Client) Sampled {
 	}
 	samplingContext := SamplingContext{
 		Span:             s,
-		Parent:           s.parent,
 		ParentSampled:    parentSampled,
 		ParentSampleRate: parentSampleRate,
 	}
 
 	if sampler != nil {
-		tracesSamplerSampleRate := sampler.Sample(samplingContext)
+		tracesSamplerSampleRate := sampler(samplingContext)
 		s.sampleRate = tracesSamplerSampleRate
 		s.applyLocalSampleRate()
 		if tracesSamplerSampleRate < 0.0 || tracesSamplerSampleRate > 1.0 {
@@ -621,7 +548,7 @@ func (s *Span) sample(client *Client) Sampled {
 			return SampledFalse
 		}
 
-		if sample(tracesSamplerSampleRate) {
+		if sampleRand(s.TraceID, s.dynamicSamplingContext) < tracesSamplerSampleRate {
 			return SampledTrue
 		}
 		debuglog.Printf("Dropping transaction: TracesSampler returned rate: %f", tracesSamplerSampleRate)
@@ -642,7 +569,7 @@ func (s *Span) sample(client *Client) Sampled {
 	}
 
 	// #5 use TracesSampleRate from ClientOptions.
-	sampleRate := clientOptions.TracesSampleRate
+	sampleRate := *clientOptions.TracesSampleRate
 	s.sampleRate = sampleRate
 	s.applyLocalSampleRate()
 	if sampleRate < 0.0 || sampleRate > 1.0 {
@@ -654,7 +581,7 @@ func (s *Span) sample(client *Client) Sampled {
 		return SampledFalse
 	}
 
-	if sample(sampleRate) {
+	if sampleRand(s.TraceID, s.dynamicSamplingContext) < sampleRate {
 		return SampledTrue
 	}
 
@@ -674,17 +601,11 @@ func (s *Span) applyLocalSampleRate() {
 	}
 }
 
-func (s *Span) toEvent() *Event {
-	dsc := s.dynamicSamplingContextForPropagation()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if !s.IsTransaction() {
-		return nil // only transactions can be transformed into events
-	}
-
+func (s *Span) toTransaction() *Transaction {
+	// The children are copied before taking the root's lock, which trace
+	// propagation on other goroutines waits for.
 	children := s.recorder.children()
-	finished := make([]*Span, 0, len(children))
+	finished := make([]*TransactionSpan, 0, len(children))
 	for _, child := range children {
 		child.mu.RLock()
 		unfinished := child.EndTime.IsZero()
@@ -693,14 +614,16 @@ func (s *Span) toEvent() *Event {
 			debuglog.Printf("Dropped unfinished span: Op=%q TraceID=%s SpanID=%s", child.Op, child.TraceID, child.SpanID)
 			continue
 		}
-		finished = append(finished, child)
+		finished = append(finished, child.detached())
 	}
 
-	contexts := make(map[string]Context, len(s.contexts)+1)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	contexts := make(map[string]Context, len(s.contexts))
 	for k, v := range s.contexts {
 		contexts[k] = cloneContext(v)
 	}
-	contexts[traceContextKey] = s.traceContextLockFree().Map()
 
 	// Make sure that the transaction source is valid
 	transactionSource := s.Source
@@ -708,50 +631,39 @@ func (s *Span) toEvent() *Event {
 		transactionSource = SourceCustom
 	}
 
-	return &Event{
-		Type:        transactionType,
-		Transaction: s.Name,
-		Contexts:    contexts,
-		Tags:        maps.Clone(s.Tags),
-		Timestamp:   s.EndTime,
-		StartTime:   s.StartTime,
-		Spans:       finished,
+	trace := s.traceContextLockFree()
+	trace.Origin = s.Origin
+	return &Transaction{
+		Name:      s.Name,
+		StartTime: s.StartTime,
+		EndTime:   s.EndTime,
+		Trace:     *trace,
+		Spans:     finished,
+		Tags:      maps.Clone(s.Tags),
+		Contexts:  contexts,
 		TransactionInfo: &TransactionInfo{
 			Source: transactionSource,
-		},
-		sdkMetaData: SDKMetaData{
-			dsc: dsc,
 		},
 	}
 }
 
 // traceContext returns a TraceContext snapshot for an active span.
-//
-// It needs to clone span Data to avoid holding any user mutable state.
 func (s *Span) traceContext() *TraceContext {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return &TraceContext{
-		TraceID:      s.TraceID,
-		SpanID:       s.SpanID,
-		ParentSpanID: s.ParentSpanID,
-		Op:           s.Op,
-		Data:         maps.Clone(s.Data),
-		Description:  s.Description,
-		Status:       s.Status,
-	}
+	return s.traceContextLockFree()
 }
 
-// traceContextLockFree is the lock-free variant of traceContext.
+// traceContextLockFree is traceContext for a caller that holds the span's lock.
 //
-// This is supposed to be used only when span Finish() was already called.
+// It needs to clone span Data to avoid holding any user mutable state.
 func (s *Span) traceContextLockFree() *TraceContext {
 	return &TraceContext{
 		TraceID:      s.TraceID,
 		SpanID:       s.SpanID,
 		ParentSpanID: s.ParentSpanID,
 		Op:           s.Op,
-		Data:         s.Data,
+		Data:         maps.Clone(s.Data),
 		Description:  s.Description,
 		Status:       s.Status,
 	}
@@ -934,9 +846,10 @@ type TraceContext struct {
 	Description  string         `json:"description,omitempty"`
 	Status       SpanStatus     `json:"status,omitempty"`
 	Data         map[string]any `json:"data,omitempty"`
+	Origin       SpanOrigin     `json:"origin,omitempty"`
 }
 
-func (tc TraceContext) Map() map[string]any {
+func (tc TraceContext) contextMap() map[string]any {
 	m := map[string]any{
 		traceIDContextKey: tc.TraceID,
 		spanIDContextKey:  tc.SpanID,
@@ -960,6 +873,10 @@ func (tc TraceContext) Map() map[string]any {
 
 	if len(tc.Data) > 0 {
 		m["data"] = tc.Data
+	}
+
+	if tc.Origin != "" {
+		m["origin"] = tc.Origin
 	}
 
 	return m
@@ -994,32 +911,18 @@ func (s Sampled) Bool() bool {
 	return s == SampledTrue
 }
 
-// A SpanOption is a function that can modify the properties of a span.
-type SpanOption func(s *Span)
+// A SpanOption configures a span when it starts.
+type SpanOption interface{ applySpan(*Span) }
 
-// WithTransactionName option sets the name of the current transaction.
-//
-// A span tree has a single transaction name, therefore using this option when
-// starting a span affects the span tree as a whole, potentially overwriting a
-// name set previously.
-func WithTransactionName(name string) SpanOption {
-	return func(s *Span) {
-		s.Name = name
-	}
-}
+type spanOptionFunc func(s *Span)
 
-// WithDescription sets the description of a span.
-func WithDescription(description string) SpanOption {
-	return func(s *Span) {
-		s.Description = description
-	}
-}
+func (f spanOptionFunc) applySpan(s *Span) { f(s) }
 
 // WithOpName sets the operation name for a given span.
 func WithOpName(name string) SpanOption {
-	return func(s *Span) {
+	return spanOptionFunc(func(s *Span) {
 		s.Op = name
-	}
+	})
 }
 
 // WithTransactionSource sets the source of the transaction name.
@@ -1028,29 +931,29 @@ func WithOpName(name string) SpanOption {
 // by the spec https://develop.sentry.dev/sdk/event-payloads/transaction/#transaction-annotations),
 // it will be corrected to "custom" eventually, before the transaction is sent.
 func WithTransactionSource(source TransactionSource) SpanOption {
-	return func(s *Span) {
+	return spanOptionFunc(func(s *Span) {
 		s.Source = source
-	}
+	})
 }
 
 // WithSpanSampled updates the sampling flag for a given span.
 func WithSpanSampled(sampled Sampled) SpanOption {
-	return func(s *Span) {
+	return spanOptionFunc(func(s *Span) {
 		s.explicitSampled = sampled
-	}
+	})
 }
 
 // WithSpanOrigin sets the origin of the span.
 func WithSpanOrigin(origin SpanOrigin) SpanOption {
-	return func(s *Span) {
+	return spanOptionFunc(func(s *Span) {
 		s.Origin = origin
-	}
+	})
 }
 
 // ContinueFromHeaders returns a span option that continues a trace from the
 // sentry-trace and baggage header values.
 func ContinueFromHeaders(trace, baggage string) SpanOption {
-	return func(s *Span) {
+	return spanOptionFunc(func(s *Span) {
 		if s.parent != nil {
 			return
 		}
@@ -1069,7 +972,7 @@ func ContinueFromHeaders(trace, baggage string) SpanOption {
 			scope.SetPropagationContext(propagation)
 		}
 		s.continueTrace(propagation)
-	}
+	})
 }
 
 // ContinueFromRequest returns a span option that continues a trace from r's
@@ -1093,6 +996,8 @@ func parseIncomingTrace(traceHeader, baggageHeader string) (TraceParentContext, 
 	dsc.Frozen = true
 	if !dsc.HasEntries() {
 		dsc.Entries = nil
+	} else {
+		backfillSampleRand(trace, dsc)
 	}
 	return trace, dsc, true, err
 }
@@ -1173,26 +1078,6 @@ func SpanFromContext(ctx context.Context) *Span {
 		return span
 	}
 	return nil
-}
-
-// StartTransaction will create a transaction (root span) if there's no existing
-// transaction in the context otherwise, it will return the existing transaction.
-// An existing transaction is returned unchanged; options are ignored.
-func StartTransaction(ctx context.Context, name string, options ...SpanOption) *Span {
-	currentTransaction, exists := ctx.Value(spanContextKey{}).(*Span)
-	if exists {
-		if transaction := currentTransaction.GetTransaction(); transaction != nil {
-			return transaction
-		}
-		return currentTransaction
-	}
-
-	options = append(options, WithTransactionName(name))
-	return StartSpan(
-		ctx,
-		"",
-		options...,
-	)
 }
 
 // HTTPtoSpanStatus converts an HTTP status code to a SpanStatus.

@@ -27,11 +27,11 @@ type stubServerStream struct {
 func (s *stubServerStream) Context() context.Context { return s.ctx }
 
 type flushCountingTransport struct {
-	sentry.MockTransport
+	sentrytest.Transport
 	flushes atomic.Int32
 }
 
-func (t *flushCountingTransport) FlushWithContext(context.Context) bool {
+func (t *flushCountingTransport) Flush(context.Context) bool {
 	t.flushes.Add(1)
 	return true
 }
@@ -45,12 +45,12 @@ type txSummary struct {
 	GRPC   map[string]any
 }
 
-func summarizeTx(tx *sentry.Event) txSummary {
+func summarizeTx(tx *sentry.Transaction) txSummary {
 	s := txSummary{
-		Name:   tx.Transaction,
-		Op:     tx.Contexts["trace"]["op"].(string),
-		Status: tx.Contexts["trace"]["status"].(string),
-		Data:   tx.Contexts["trace"]["data"].(map[string]any),
+		Name:   tx.Name,
+		Op:     tx.Trace.Op,
+		Status: tx.Trace.Status.String(),
+		Data:   tx.Trace.Data,
 	}
 	if g, ok := tx.Contexts["grpc"]; ok {
 		s.GRPC = g
@@ -72,10 +72,10 @@ func TestUnaryServerInterceptor(t *testing.T) {
 	})
 
 	require.NoError(t, err)
-	sentry.Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
 
-	events := transport.Events()
-	require.Len(t, events, 1)
+	transactions := transport.Transactions()
+	require.Len(t, transactions, 1)
 	if diff := cmp.Diff(txSummary{
 		Name:   "test.TestService/Method",
 		Op:     "rpc.server",
@@ -90,7 +90,7 @@ func TestUnaryServerInterceptor(t *testing.T) {
 			"method":   "test.TestService/Method",
 			"metadata": map[string]any{"x-request-id": "req-123"},
 		},
-	}, summarizeTx(events[0])); diff != "" {
+	}, summarizeTx(transactions[0])); diff != "" {
 		t.Errorf("transaction mismatch (-want +got):\n%s", diff)
 	}
 }
@@ -120,16 +120,16 @@ func TestUnaryServerInterceptor_ContinuesIncomingTrace(t *testing.T) {
 	})
 
 	require.NoError(t, err)
-	sentry.Flush(testutils.FlushTimeout())
-	events := transport.Events()
-	require.Len(t, events, 1)
-	assert.Equal(t, traceID, events[0].Contexts["trace"]["trace_id"])
+	testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
+	transactions := transport.Transactions()
+	require.Len(t, transactions, 1)
+	assert.Equal(t, traceID, transactions[0].Trace.TraceID.String())
 	t.Run("reuses an active child without finishing its root", func(t *testing.T) {
-		f := sentrytest.NewFixture(t, sentrytest.WithClientOptions(sentry.ClientOptions{EnableTracing: true, TracesSampleRate: 1}))
-		outer := sentry.StartTransaction(f.NewContext(context.Background()), "gateway")
-		child := sentry.StartSpan(outer.Context(), "gateway.grpc")
+		f := sentrytest.NewFixture(t, sentrytest.WithClientOptions(sentry.ClientOptions{TracesSampleRate: new(1.0)}))
+		outerCtx, outer := sentry.StartSpan(f.NewContext(context.Background()), "gateway")
+		childCtx, child := sentry.StartSpan(outerCtx, "gateway.grpc")
 		type key struct{}
-		ctx := context.WithValue(child.Context(), key{}, "preserved")
+		ctx := context.WithValue(childCtx, key{}, "preserved")
 		_, err := interceptor(ctx, nil, &grpc.UnaryServerInfo{FullMethod: "/test.TestService/Method"}, func(ctx context.Context, _ any) (any, error) {
 			require.Same(t, child, sentry.SpanFromContext(ctx))
 			require.Same(t, outer, sentry.TransactionFromContext(ctx))
@@ -142,8 +142,7 @@ func TestUnaryServerInterceptor_ContinuesIncomingTrace(t *testing.T) {
 		child.Finish()
 		outer.Finish()
 		f.Flush()
-		require.Len(t, f.Events(), 1)
-		require.Equal(t, "transaction", f.Events()[0].Type)
+		require.Len(t, f.Transactions(), 1)
 	})
 }
 
@@ -181,11 +180,11 @@ func TestUnaryServerInterceptor_ScrubsSensitiveMetadata(t *testing.T) {
 	})
 
 	require.NoError(t, err)
-	sentry.Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
 
-	events := transport.Events()
-	require.Len(t, events, 1)
-	grpcContext := events[0].Contexts["grpc"]
+	transactions := transport.Transactions()
+	require.Len(t, transactions, 1)
+	grpcContext := transactions[0].Contexts["grpc"]
 	metadataContext, ok := grpcContext["metadata"].(map[string]any)
 	require.True(t, ok)
 	if diff := cmp.Diff(
@@ -230,8 +229,7 @@ func TestUnaryServerInterceptor_Panic(t *testing.T) {
 					eventsCh <- e
 					return e
 				},
-				EnableTracing:    true,
-				TracesSampleRate: 1.0,
+				TracesSampleRate: new(1.0),
 			}))
 
 			interceptor := sentrygrpc.UnaryServerInterceptor(tc.options)
@@ -253,7 +251,7 @@ func TestUnaryServerInterceptor_Panic(t *testing.T) {
 			if tc.wantFlush {
 				assert.Positive(t, transport.flushes.Load())
 			}
-			sentry.Flush(testutils.FlushTimeout())
+			testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
 			require.NotNil(t, <-eventsCh)
 
 			if tc.wantRepanic {
@@ -290,11 +288,11 @@ func TestServerInterceptors_MapStatus(t *testing.T) {
 					func(any, grpc.ServerStream) error { return rpcErr })
 			}
 			assert.ErrorIs(t, err, rpcErr)
-			sentry.Flush(testutils.FlushTimeout())
+			testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
 
-			events := transport.Events()
-			require.Len(t, events, 1)
-			summary := summarizeTx(events[0])
+			transactions := transport.Transactions()
+			require.Len(t, transactions, 1)
+			summary := summarizeTx(transactions[0])
 			assert.Equal(t, tc.wantStatus.String(), summary.Status)
 			assert.Equal(t, float64(tc.code), summary.Data["rpc.grpc.status_code"])
 		})
@@ -320,10 +318,10 @@ func TestStreamServerInterceptor(t *testing.T) {
 	})
 
 	require.NoError(t, err)
-	sentry.Flush(testutils.FlushTimeout())
+	testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
 
-	events := transport.Events()
-	require.Len(t, events, 1)
+	transactions := transport.Transactions()
+	require.Len(t, transactions, 1)
 	if diff := cmp.Diff(txSummary{
 		Name:   "test.TestService/StreamMethod",
 		Op:     "rpc.server",
@@ -338,7 +336,7 @@ func TestStreamServerInterceptor(t *testing.T) {
 			"method":   "test.TestService/StreamMethod",
 			"metadata": map[string]any{"x-request-id": "req-123"},
 		},
-	}, summarizeTx(events[0])); diff != "" {
+	}, summarizeTx(transactions[0])); diff != "" {
 		t.Errorf("transaction mismatch (-want +got):\n%s", diff)
 	}
 }
@@ -365,8 +363,7 @@ func TestStreamServerInterceptor_Panic(t *testing.T) {
 					eventsCh <- e
 					return e
 				},
-				EnableTracing:    true,
-				TracesSampleRate: 1.0,
+				TracesSampleRate: new(1.0),
 			}))
 
 			interceptor := sentrygrpc.StreamServerInterceptor(tc.options)
@@ -387,7 +384,7 @@ func TestStreamServerInterceptor_Panic(t *testing.T) {
 				})
 			}()
 
-			sentry.Flush(testutils.FlushTimeout())
+			testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout())
 			require.NotNil(t, <-eventsCh)
 
 			if tc.wantRepanic {

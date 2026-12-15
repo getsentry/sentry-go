@@ -53,21 +53,19 @@ func run() error {
 			log.Printf("BeforeSend event [%s]", event.EventID)
 			return event
 		},
-		BeforeSendTransaction: func(event *sentry.Event, hint *sentry.EventHint) *sentry.Event {
-			// Here you can inspect/modify transaction events before they are sent.
-			// Returning nil drops the event.
-			if strings.Contains(event.Message, "test-transaction") {
+		BeforeSendTransaction: func(transaction *sentry.Transaction, hint *sentry.EventHint) *sentry.Transaction {
+			// Here you can inspect/modify transactions before they are sent.
+			// Returning nil drops the transaction.
+			if strings.Contains(transaction.Name, "test-transaction") {
 				// Drop the transaction
 				return nil
 			}
-			event.Message += " [example]"
-			log.Printf("BeforeSendTransaction event [%s]", event.EventID)
-			return event
+			transaction.Name += " [example]"
+			log.Printf("BeforeSendTransaction transaction [%s]", transaction.EventID)
+			return transaction
 		},
-		// Enable tracing
-		EnableTracing: true,
-		// Specify either a TracesSampleRate...
-		TracesSampleRate: 1.0,
+		// Enable tracing by specifying either a TracesSampleRate...
+		TracesSampleRate: new(1.0),
 		// ... or a TracesSampler
 		TracesSampler: sentry.TracesSampler(func(ctx sentry.SamplingContext) float64 {
 			// Don't sample health checks.
@@ -83,7 +81,11 @@ func run() error {
 	}
 	// Flush buffered events before the program terminates.
 	// Set the timeout to the maximum duration the program can afford to wait.
-	defer sentry.Flush(2 * time.Second)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		sentry.Flush(ctx)
+	}()
 
 	// Main HTTP handler, renders an HTML page with a random image.
 	//
@@ -111,7 +113,7 @@ func run() error {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			span := sentry.StartSpan(ctx, "template.execute")
+			_, span := sentry.StartSpan(ctx, "template.execute")
 			defer span.Finish()
 			err := t.Execute(w, time.Now().UnixNano())
 			if err != nil {
@@ -121,7 +123,7 @@ func run() error {
 		}()
 		go func() {
 			defer wg.Done()
-			span := sentry.StartSpan(ctx, "sleep")
+			_, span := sentry.StartSpan(ctx, "sleep")
 			defer span.Finish()
 			// For demonstration only, ensure homepage loading takes
 			// at least 40ms.
@@ -150,17 +152,17 @@ func run() error {
 
 		q := r.URL.Query().Get("q")
 
-		span := sentry.StartSpan(ctx, "NewImage")
-		img := NewImage(span.Context(), 128, 128, []byte(q))
+		spanCtx, span := sentry.StartSpan(ctx, "NewImage")
+		img := NewImage(spanCtx, 128, 128, []byte(q))
 		span.Finish()
 
-		span = sentry.StartSpan(ctx, "png.Encode")
+		_, span = sentry.StartSpan(ctx, "png.Encode")
 		err := png.Encode(w, img)
 		span.Finish()
 
 		if err != nil {
 			log.Printf("[%q] %s", r.URL.Path, err)
-			sentry.CaptureException(ctx, err)
+			sentry.CaptureError(ctx, err)
 			code := http.StatusInternalServerError
 			http.Error(w, http.StatusText(code), code)
 			return
@@ -213,13 +215,13 @@ img {
 // NewImage uses the context to create spans that measure the performance of its
 // internal parts.
 func NewImage(ctx context.Context, width, height int, seed []byte) image.Image {
-	span := sentry.StartSpan(ctx, "sha256")
+	_, span := sentry.StartSpan(ctx, "sha256")
 	b := sha256.Sum256(seed)
 	span.Finish()
 
 	img := image.NewGray(image.Rect(0, 0, width, height))
 
-	span = sentry.StartSpan(ctx, "img")
+	_, span = sentry.StartSpan(ctx, "img")
 	defer span.Finish()
 	for i := 0; i < len(img.Pix); i += len(b) {
 		select {

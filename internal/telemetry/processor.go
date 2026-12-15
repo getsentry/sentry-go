@@ -31,11 +31,7 @@ func NewProcessor(
 }
 
 // Add buffers item if its category has a buffer and otherwise sends it inline.
-//
-// The processor should call MakeSerializationSafe to eliminate any race on user mutable fields,
-// since the serialization happens on a background goroutine.
 func (b *Processor) Add(ctx context.Context, item Item) bool {
-	item.MakeSerializationSafe()
 	if _, buffered := b.scheduler.buffers[item.GetCategory()]; buffered {
 		return b.scheduler.Add(item)
 	}
@@ -55,9 +51,9 @@ func (b *Processor) Add(ctx context.Context, item Item) bool {
 	return b.scheduler.sendItem(context.WithoutCancel(ctx), convertible, false)
 }
 
-// FlushWithContext flushes with a custom context for cancellation.
-func (b *Processor) FlushWithContext(ctx context.Context) bool {
-	return b.scheduler.FlushWithContext(ctx)
+// Flush flushes with a custom context for cancellation.
+func (b *Processor) Flush(ctx context.Context) bool {
+	return b.scheduler.Flush(ctx)
 }
 
 // Close stops the buffer, flushes remaining data, and releases resources.

@@ -1,0 +1,70 @@
+{
+  "header": {
+    "dsn": "https://whatever@sentry.io/1337",
+    "sdk": {
+      "integrations": [
+        "GlobalTags",
+        "IgnoreErrors",
+        "IgnoreTransactions"
+      ],
+      "name": "sentry.go",
+      "packages": [
+        {
+          "name": "sentry-go",
+          "version": "volatile"
+        }
+      ],
+      "version": "volatile"
+    },
+    "sent_at": "volatile"
+  },
+  "items": [
+    {
+      "header": {
+        "content_type": "application/vnd.sentry.items.trace-metric+json",
+        "item_count": 1,
+        "length": "volatile",
+        "type": "trace_metric"
+      },
+      "payload": {
+        "items": [
+          {
+            "attributes": {
+              "key": {
+                "type": "string",
+                "value": "value"
+              },
+              "sentry.environment": {
+                "type": "string",
+                "value": "test"
+              },
+              "sentry.release": {
+                "type": "string",
+                "value": "app@1.0.0"
+              },
+              "sentry.sdk.name": {
+                "type": "string",
+                "value": "sentry.go"
+              },
+              "sentry.sdk.version": "volatile",
+              "server.address": {
+                "type": "string",
+                "value": "golden"
+              },
+              "user.id": {
+                "type": "string",
+                "value": "42"
+              }
+            },
+            "name": "orders",
+            "timestamp": "volatile",
+            "trace_id": "volatile",
+            "type": "counter",
+            "unit": "order",
+            "value": 1
+          }
+        ]
+      }
+    }
+  ]
+}

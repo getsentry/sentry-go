@@ -1,8 +1,8 @@
 package sentry
 
 import (
+	"cmp"
 	"context"
-	"crypto/x509"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -68,18 +68,6 @@ type externalContextTraceResolver interface {
 	ResolveTraceContext(context.Context) (TraceID, SpanID, Sampled, bool)
 }
 
-var globalEventProcessors []EventProcessor
-
-// AddGlobalEventProcessor adds processor to the global list of event
-// processors. Global event processors apply to all events.
-//
-// AddGlobalEventProcessor is deprecated. Most users will prefer to initialize
-// the SDK with Init and provide a ClientOptions.BeforeSend function or use
-// Scope.AddEventProcessor instead.
-func AddGlobalEventProcessor(processor EventProcessor) {
-	globalEventProcessors = append(globalEventProcessors, processor)
-}
-
 // Integration allows for registering a functions that modify or discard captured events.
 type Integration interface {
 	Name() string
@@ -97,15 +85,12 @@ type ClientOptions struct {
 	// Configures whether SDK should generate and attach stacktraces to pure
 	// capture message calls.
 	AttachStacktrace bool
-	// The sample rate for event submission in the range [0.0, 1.0]. By default,
-	// all events are sent. Thus, as a historical special case, the sample rate
-	// 0.0 is treated as if it was 1.0. To drop all events, set the DSN to the
-	// empty string.
-	SampleRate float64
-	// Enable performance tracing.
-	EnableTracing bool
-	// The sample rate for sampling traces in the range [0.0, 1.0].
-	TracesSampleRate float64
+	// The sample rate for event submission in the range [0.0, 1.0]. All events
+	// are sent when unset.
+	SampleRate *float64
+	// The sample rate for sampling traces in the range [0.0, 1.0]. Tracing is
+	// enabled when this or TracesSampler is set.
+	TracesSampleRate *float64
 	// Used to customize the sampling of traces, overrides TracesSampleRate.
 	TracesSampler TracesSampler
 	// Control with URLs trace propagation should be enabled. Does not support regex patterns.
@@ -130,13 +115,6 @@ type ClientOptions struct {
 	// List of regexp strings that will be used to match against a transaction's
 	// name.  If a match is found, then the transaction  will be dropped.
 	IgnoreTransactions []string
-	// Deprecated: Use DataCollection for granular control over what data the
-	// SDK collects. When DataCollection is configured, SendDefaultPII is
-	// ignored.
-	//
-	// If this flag is enabled, certain personally identifiable information (PII) is added by active integrations.
-	// By default, no such data is sent.
-	SendDefaultPII bool
 	// DataCollection configures what data the SDK collects automatically. All fields are optional. By default
 	// the SDK collects rich context for debugging while scrubbing sensitive values.
 	//
@@ -146,15 +124,15 @@ type ClientOptions struct {
 	// You can use it to mutate the event or return nil to discard it.
 	BeforeSend func(event *Event, hint *EventHint) *Event
 	// BeforeSendLong is called before log events are sent to Sentry.
-	// You can use it to mutate the log event or return nil to discard it.
+	// You can use it to mutate the log event or return nil to discard it. Do not modify the log after returning it.
 	BeforeSendLog func(event *Log) *Log
-	// BeforeSendTransaction is called before transaction events are sent to Sentry.
+	// BeforeSendTransaction is called before transactions are sent to Sentry.
 	// Use it to mutate the transaction or return nil to discard the transaction.
-	BeforeSendTransaction func(event *Event, hint *EventHint) *Event
+	BeforeSendTransaction func(transaction *Transaction, hint *EventHint) *Transaction
 	// Before breadcrumb add callback.
-	BeforeBreadcrumb func(breadcrumb *Breadcrumb, hint *BreadcrumbHint) *Breadcrumb
+	BeforeBreadcrumb func(breadcrumb *Breadcrumb, hint BreadcrumbHint) *Breadcrumb
 	// BeforeSendMetric is called before metric events are sent to Sentry.
-	// You can use it to mutate the metric or return nil to discard it.
+	// You can use it to mutate the metric or return nil to discard it. Do not modify the metric after returning it.
 	BeforeSendMetric func(metric *Metric) *Metric
 	// Integrations to be installed on the current Client, receives default
 	// integrations.
@@ -201,23 +179,9 @@ type ClientOptions struct {
 	// See https://develop.sentry.dev/sdk/envelopes/#size-limits for size limits
 	// applied during event ingestion. Events that exceed these limits might get dropped.
 	MaxSpans int
-	// An optional pointer to http.Client that will be used with a default
-	// HTTPTransport. Using your own client will make HTTPTransport, HTTPProxy,
-	// HTTPSProxy and CaCerts options ignored.
+	// HTTPClient is the client the built-in transports send with. The default
+	// client reads its proxy from the environment.
 	HTTPClient *http.Client
-	// An optional pointer to http.Transport that will be used with a default
-	// HTTPTransport. Using your own transport will make HTTPProxy, HTTPSProxy
-	// and CaCerts options ignored.
-	HTTPTransport http.RoundTripper
-	// An optional HTTP proxy to use.
-	// This will default to the HTTP_PROXY environment variable.
-	HTTPProxy string
-	// An optional HTTPS proxy to use.
-	// This will default to the HTTPS_PROXY environment variable.
-	// HTTPS_PROXY takes precedence over HTTP_PROXY for https requests.
-	HTTPSProxy string
-	// An optional set of SSL certificates to use.
-	CaCerts *x509.CertPool
 	// MaxErrorDepth is the maximum number of errors reported in a chain of errors.
 	// This protects the SDK from an arbitrarily long chain of wrapped errors.
 	//
@@ -251,9 +215,15 @@ type ClientOptions struct {
 
 	// recorder carries the client's loss accounting into the built-in transports.
 	recorder *report.Aggregator
+	// httpTransport is set by SENTRYGODEBUG to dump or trace requests.
+	httpTransport http.RoundTripper
 	// syncDelivery is set by synchronous transports during Configure, which
 	// wrappers forward, so wrapped transports are detected too.
 	syncDelivery *bool
+}
+
+func (o *ClientOptions) tracingEnabled() bool {
+	return o.TracesSampleRate != nil || o.TracesSampler != nil
 }
 
 // Client processes telemetry captured through the SDK.
@@ -266,14 +236,14 @@ type Client struct {
 	eventProcessors       []EventProcessor
 	integrations          []Integration
 	externalTraceResolver externalContextTraceResolver
+	modules               func() []byte // encoded module list, set by the Modules integration
+	transactionProcessors []func(*Transaction) *Transaction
 	sdkIdentifier         string
 	sdkVersion            string
-	// Transport is read-only. Replacing the transport of an existing client is
-	// not supported, create a new client instead.
-	Transport          Transport
-	syncDelivery       bool
-	telemetryProcessor *telemetry.Processor
-	reports            *report.Aggregator
+	transport             Transport
+	syncDelivery          bool
+	telemetryProcessor    *telemetry.Processor
+	reports               *report.Aggregator
 }
 
 // NewClient creates and returns an instance of Client configured using
@@ -283,28 +253,6 @@ type Client struct {
 // Init and use the package-level capture functions. Server applications should
 // pass an isolated request context to those functions.
 func NewClient(options ClientOptions) (*Client, error) {
-	// The default error event sample rate for all SDKs is 1.0 (send all).
-	//
-	// In Go, the zero value (default) for float64 is 0.0, which means that
-	// constructing a client with NewClient(ClientOptions{}), or, equivalently,
-	// initializing the SDK with Init(ClientOptions{}) without an explicit
-	// SampleRate would drop all events.
-	//
-	// To retain the desired default behavior, we exceptionally flip SampleRate
-	// from 0.0 to 1.0 here. Setting the sample rate to 0.0 is not very useful
-	// anyway, and the same end result can be achieved in many other ways like
-	// not initializing the SDK, setting the DSN to the empty string or using an
-	// event processor that always returns nil.
-	//
-	// An alternative API could be such that default options don't need to be
-	// the same as Go's zero values, for example using the Functional Options
-	// pattern. That would either require a breaking change if we want to reuse
-	// the obvious NewClient name, or a new function as an alternative
-	// constructor.
-	if options.SampleRate == 0.0 {
-		options.SampleRate = 1.0
-	}
-
 	if options.Debug {
 		debugWriter := options.DebugWriter
 		if debugWriter == nil {
@@ -337,8 +285,9 @@ func NewClient(options ClientOptions) (*Client, error) {
 		options.TraceIgnoreStatusCodes = [][]int{{404}}
 	}
 
-	resolvedDataCollection := snapshotDataCollection(options.DataCollection, options.SendDefaultPII)
+	resolvedDataCollection := snapshotDataCollection(options.DataCollection)
 	options.DataCollection = cloneDataCollection(&resolvedDataCollection)
+	options.SampleRate, options.TracesSampleRate = copyOf(options.SampleRate), copyOf(options.TracesSampleRate)
 
 	// SENTRYGODEBUG is a comma-separated list of key=value pairs (similar
 	// to GODEBUG). It is not a supported feature: recognized debug options
@@ -353,7 +302,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 		return slices.Contains(dbg, opt+"=1")
 	}
 	if dbgOpt("httpdump") || dbgOpt("httptrace") {
-		options.HTTPTransport = &debug.Transport{
+		options.httpTransport = &debug.Transport{
 			RoundTripper: http.DefaultTransport,
 			Output:       os.Stderr,
 			Dump:         dbgOpt("httpdump"),
@@ -397,10 +346,11 @@ var noopClient = &Client{
 		MaxErrorDepth:          maxErrorDepth,
 		MaxSpans:               defaultMaxSpans,
 		TraceIgnoreStatusCodes: [][]int{{404}},
+		DataCollection:         &DataCollection{},
 	},
 	sdkIdentifier: sdkIdentifier,
 	sdkVersion:    SDKVersion,
-	Transport:     new(NoopTransport),
+	transport:     new(noopTransport),
 }
 
 // NewNoopClient returns the shared client that safely discards telemetry.
@@ -434,13 +384,13 @@ func (client *Client) setupTransport() {
 	transport := opts.Transport
 	if transport == nil {
 		if opts.Dsn == "" {
-			transport = NewNoopTransport()
+			transport = newNoopTransport()
 		} else {
 			transport = NewHTTPTransport()
 		}
 	}
 	transport.Configure(opts)
-	client.Transport = transport
+	client.transport = transport
 }
 
 func (client *Client) sdkInfo() *protocol.SdkInfo {
@@ -467,7 +417,7 @@ func (client *Client) setupTelemetryProcessor() {
 		buffers[ratelimit.CategoryMonitor] = telemetry.NewRingBuffer[telemetry.Item](ratelimit.CategoryMonitor, 100, telemetry.OverflowPolicyDropOldest, 1, 0, client.reports)
 	}
 
-	client.telemetryProcessor = telemetry.NewProcessor(buffers, client.Transport, client.dsn, client.sdkInfo, client.reports)
+	client.telemetryProcessor = telemetry.NewProcessor(buffers, client.transport, client.dsn, client.sdkInfo, client.reports)
 }
 
 func (client *Client) setupIntegrations() {
@@ -534,6 +484,7 @@ func (client *Client) Options() ClientOptions {
 	// Note: internally, consider using `client.options` instead of `client.Options()` to avoid copying the object each time.
 	opts := client.options
 	opts.DataCollection = cloneDataCollection(client.options.DataCollection)
+	opts.SampleRate, opts.TracesSampleRate = copyOf(opts.SampleRate), copyOf(opts.TracesSampleRate)
 	return opts
 }
 
@@ -547,65 +498,88 @@ func (client *Client) GetDataCollection() DataCollection {
 }
 
 // CaptureMessage captures an arbitrary message using the scope carried by ctx.
-func (client *Client) CaptureMessage(ctx context.Context, message string, options ...CaptureOption) *EventID {
+func (client *Client) CaptureMessage(ctx context.Context, message string, options ...CaptureOption) EventID {
 	if !client.IsEnabled() {
-		return nil
+		return ""
 	}
 	if message == "" {
 		debuglog.Println("CaptureMessage called with empty message, nothing captured.")
-		return nil
+		return ""
 	}
 	opts := resolveCaptureOptions(ctx, options...)
 	opts.defaultLevel = LevelInfo
 	return client.capture(ctx, client.eventFromMessage(message), opts)
 }
 
-// CaptureException captures an error using the scope carried by ctx.
-func (client *Client) CaptureException(ctx context.Context, exception error, options ...CaptureOption) *EventID {
+// CaptureError captures an error using the scope carried by ctx.
+func (client *Client) CaptureError(ctx context.Context, err error, options ...CaptureOption) EventID {
 	if !client.IsEnabled() {
-		return nil
+		return ""
 	}
-	if exception == nil {
-		debuglog.Println("CaptureException called with nil error, nothing captured.")
-		return nil
+	if err == nil {
+		debuglog.Println("CaptureError called with nil error, nothing captured.")
+		return ""
 	}
 	opts := resolveCaptureOptions(ctx, options...)
-	if opts.hint.OriginalException == nil {
-		opts.hint.OriginalException = exception
+	if opts.hint.OriginalError == nil {
+		opts.hint.OriginalError = err
 	}
 	opts.defaultLevel = LevelError
-	return client.capture(ctx, client.eventFromException(exception), opts)
+	return client.capture(ctx, client.eventFromException(err), opts)
+}
+
+// CaptureException captures an error using the scope carried by ctx.
+//
+// Deprecated: Use [Client.CaptureError].
+func (client *Client) CaptureException(ctx context.Context, exception error, options ...CaptureOption) EventID {
+	return client.CaptureError(ctx, exception, options...)
 }
 
 // CaptureCheckIn captures a check-in using the scope carried by ctx.
-func (client *Client) CaptureCheckIn(
-	ctx context.Context,
-	checkIn *CheckIn,
-	monitorConfig *MonitorConfig,
-	options ...CaptureOption,
-) *EventID {
-	if !client.IsEnabled() {
-		return nil
+func (client *Client) CaptureCheckIn(ctx context.Context, checkIn *CheckIn, monitorConfig *MonitorConfig) EventID {
+	if !client.IsEnabled() || checkIn == nil {
+		return ""
 	}
-	event := client.eventFromCheckIn(checkIn, monitorConfig)
-	if event == nil {
-		return nil
+	id := checkIn.ID
+	if id == "" {
+		id = EventID(uuid())
 	}
-	id := event.CheckIn.ID
-	if client.capture(ctx, event, resolveCaptureOptions(ctx, options...)) == nil {
-		return nil
+	item := &checkInItem{
+		CheckInID:   string(id),
+		MonitorSlug: checkIn.MonitorSlug,
+		Status:      checkIn.Status,
+		Duration:    checkIn.Duration.Seconds(),
+		Release:     client.options.Release,
+		Environment: client.options.Environment,
 	}
-	return &id
+	if monitorConfig != nil {
+		config := *monitorConfig
+		item.MonitorConfig = &config
+	}
+	scope := ScopeFromContext(ctx)
+	if scope == GlobalScope() {
+		scope = nil
+	}
+	trace := resolveActiveTrace(scope, client, ctx)
+	if trace.traceID != zeroTraceID {
+		item.Contexts = map[string]Context{traceContextKey: {traceIDContextKey: trace.traceID, spanIDContextKey: trace.spanID}}
+	}
+
+	if !client.telemetryProcessor.Add(ctx, item) {
+		debuglog.Println("Check-in dropped: telemetry buffer full or unavailable")
+		return ""
+	}
+	return id
 }
 
 // CaptureEvent captures an event using the scope carried by ctx.
-func (client *Client) CaptureEvent(ctx context.Context, event *Event, options ...CaptureOption) *EventID {
+func (client *Client) CaptureEvent(ctx context.Context, event *Event, options ...CaptureOption) EventID {
 	if !client.IsEnabled() {
-		return nil
+		return ""
 	}
 	if event == nil {
 		debuglog.Println("CaptureEvent called with nil event, nothing captured.")
-		return nil
+		return ""
 	}
 	return client.capture(ctx, event, resolveCaptureOptions(ctx, options...))
 }
@@ -616,7 +590,7 @@ func (client *Client) captureLog(ctx context.Context, log *Log) bool {
 	}
 
 	if client.options.BeforeSendLog != nil {
-		counts := log.DiscardCounts()
+		counts := log.discardCounts()
 		log = client.options.BeforeSendLog(log)
 		if log == nil {
 			debuglog.Println("Log dropped due to BeforeSendLog callback.")
@@ -625,7 +599,7 @@ func (client *Client) captureLog(ctx context.Context, log *Log) bool {
 		}
 	}
 
-	if !client.IsEnabled() || !client.telemetryProcessor.Add(ctx, log) {
+	if !client.IsEnabled() || !client.telemetryProcessor.Add(ctx, logItem{log}) {
 		debuglog.Print("Dropping log: telemetry buffer full or category missing")
 		// Note: processor tracks client report
 		return false
@@ -640,7 +614,7 @@ func (client *Client) captureMetric(ctx context.Context, metric *Metric) bool {
 	}
 
 	if client.options.BeforeSendMetric != nil {
-		counts := metric.DiscardCounts()
+		counts := metric.discardCounts()
 		metric = client.options.BeforeSendMetric(metric)
 		if metric == nil {
 			debuglog.Println("Metric dropped due to BeforeSendMetric callback.")
@@ -649,7 +623,7 @@ func (client *Client) captureMetric(ctx context.Context, metric *Metric) bool {
 		}
 	}
 
-	if !client.IsEnabled() || !client.telemetryProcessor.Add(ctx, metric) {
+	if !client.IsEnabled() || !client.telemetryProcessor.Add(ctx, metricItem{metric}) {
 		debuglog.Printf("Dropping metric: telemetry buffer full or category missing")
 		// Note: processor tracks client report
 		return false
@@ -658,14 +632,14 @@ func (client *Client) captureMetric(ctx context.Context, metric *Metric) bool {
 	return true
 }
 
-func (client *Client) capturePanic(ctx context.Context, recovered any, options ...CaptureOption) *EventID {
+func (client *Client) capturePanic(ctx context.Context, recovered any, options ...CaptureOption) EventID {
 	if recovered == nil || !client.IsEnabled() {
-		return nil
+		return ""
 	}
 
 	opts := resolveCaptureOptions(ctx, options...)
-	if opts.hint.RecoveredException == nil {
-		opts.hint.RecoveredException = recovered
+	if opts.hint.RecoveredPanic == nil {
+		opts.hint.RecoveredPanic = recovered
 	}
 
 	var event *Event
@@ -681,44 +655,23 @@ func (client *Client) capturePanic(ctx context.Context, recovered any, options .
 	return client.capture(ctx, event, opts)
 }
 
-// Flush waits until the underlying Transport sends any buffered events to the
-// Sentry server, blocking for at most the given timeout. It returns false if
-// the client is disabled or the timeout was reached. In the latter case, some
-// events may not have been sent.
-//
-// Flush should be called before terminating the program to avoid
-// unintentionally dropping events.
-//
-// Do not call Flush indiscriminately after every call to CaptureEvent,
-// CaptureException or CaptureMessage. Instead, to have the SDK send events over
-// the network synchronously, configure it to use the HTTPSyncTransport in the
-// call to Init.
-func (client *Client) Flush(timeout time.Duration) bool {
-	if !client.IsEnabled() {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	return client.FlushWithContext(ctx)
-}
-
-// FlushWithContext waits until the underlying Transport sends any buffered events
+// Flush waits until the underlying Transport sends any buffered events
 // to the Sentry server, blocking for at most the duration specified by the
 // context. It returns false if the client is disabled or the context is
 // canceled before the events are sent. In the latter case, some events may not
 // be delivered.
 //
-// FlushWithContext should be called before terminating the program to ensure no
+// Flush should be called before terminating the program to ensure no
 // events are unintentionally dropped.
 //
-// Avoid calling FlushWithContext indiscriminately after each call to CaptureEvent,
-// CaptureException, or CaptureMessage. To send events synchronously over the network,
+// Avoid calling Flush indiscriminately after each call to CaptureEvent,
+// CaptureError, or CaptureMessage. To send events synchronously over the network,
 // configure the SDK to use HTTPSyncTransport during initialization with Init.
-func (client *Client) FlushWithContext(ctx context.Context) bool {
+func (client *Client) Flush(ctx context.Context) bool {
 	if !client.IsEnabled() {
 		return false
 	}
-	return client.telemetryProcessor.FlushWithContext(ctx)
+	return client.telemetryProcessor.Flush(ctx)
 }
 
 // Close clean up underlying Transport resources.
@@ -730,7 +683,7 @@ func (client *Client) Close() {
 		return
 	}
 	client.telemetryProcessor.Close(5 * time.Second)
-	client.Transport.Close()
+	client.transport.Close()
 }
 
 func (client *Client) eventFromMessage(message string) *Event {
@@ -756,32 +709,6 @@ func (client *Client) eventFromException(exception error) *Event {
 	return event
 }
 
-func (client *Client) eventFromCheckIn(checkIn *CheckIn, monitorConfig *MonitorConfig) *Event {
-	if checkIn == nil {
-		return nil
-	}
-
-	event := NewEvent()
-	event.Type = checkInType
-
-	var checkInID EventID
-	if checkIn.ID == "" {
-		checkInID = EventID(uuid())
-	} else {
-		checkInID = checkIn.ID
-	}
-
-	event.CheckIn = &CheckIn{
-		ID:          checkInID,
-		MonitorSlug: checkIn.MonitorSlug,
-		Status:      checkIn.Status,
-		Duration:    checkIn.Duration,
-	}
-	event.MonitorConfig = monitorConfig
-
-	return event
-}
-
 func (client *Client) SetSDKIdentifier(identifier string) {
 	if !client.IsEnabled() {
 		return
@@ -799,63 +726,88 @@ func (client *Client) GetSDKIdentifier() string {
 	return client.sdkIdentifier
 }
 
-func (client *Client) capture(ctx context.Context, event *Event, opts captureOptions) *EventID {
-	// Transactions are sampled by options.TracesSampleRate or
-	// options.TracesSampler when they are started. Other events
-	// (errors, messages) are sampled here. Does not apply to check-ins.
-	if event.Type != transactionType && event.Type != checkInType && !sample(client.options.SampleRate) {
+func (client *Client) capture(ctx context.Context, event *Event, opts captureOptions) EventID {
+	if rate := client.options.SampleRate; rate != nil && !sample(*rate) {
 		debuglog.Println("Event dropped due to SampleRate hit.")
-		event.DiscardCounts().Record(client.reports, report.ReasonSampleRate)
-		return nil
+		event.discardCounts().Record(client.reports, report.ReasonSampleRate)
+		return ""
 	}
 
 	scope := ScopeFromContext(ctx)
 	if event = client.prepareEvent(ctx, event, scope, opts); event == nil {
-		return nil
+		return ""
 	}
 
-	// Apply beforeSend* processors
-	hint := opts.hint
-	switch event.Type {
-	case transactionType:
-		if client.options.BeforeSendTransaction != nil {
-			counts, spansBefore := event.DiscardCounts(), len(event.Spans)
-			event = client.options.BeforeSendTransaction(event, hint)
-			if event == nil {
-				debuglog.Println("Transaction dropped due to BeforeSendTransaction callback.")
-				counts.Record(client.reports, report.ReasonBeforeSend)
-				return nil
-			}
-			// Track spans removed by the callback
-			if droppedSpans := spansBefore - len(event.Spans); droppedSpans > 0 {
-				client.reports.Record(report.ReasonBeforeSend, ratelimit.CategorySpan, uint64(droppedSpans))
-			}
-		}
-	case checkInType: // not a default case, since we shouldn't apply BeforeSend on check-in events
-	default:
-		if client.options.BeforeSend != nil {
-			counts := event.DiscardCounts()
-			if event = client.options.BeforeSend(event, hint); event == nil {
-				debuglog.Println("Event dropped due to BeforeSend callback.")
-				counts.Record(client.reports, report.ReasonBeforeSend)
-				return nil
-			}
+	if client.options.BeforeSend != nil {
+		counts := event.discardCounts()
+		if event = client.options.BeforeSend(event, opts.hint); event == nil {
+			debuglog.Println("Event dropped due to BeforeSend callback.")
+			counts.Record(client.reports, report.ReasonBeforeSend)
+			return ""
 		}
 	}
 
-	if !client.telemetryProcessor.Add(ctx, event) {
+	if event.EventID == "" {
+		// A hook returned an event without an ID.
+		event.EventID = EventID(uuid())
+	}
+	owned := event.owned()
+	item := eventItem{Event: &owned}
+	if len(owned.Modules) == 0 && client.modules != nil {
+		item.modules = client.modules()
+	}
+	if !client.telemetryProcessor.Add(ctx, item) {
 		debuglog.Println("Event dropped: telemetry buffer full or unavailable")
-		return nil
+		return ""
 	}
 
-	if scope != nil && event.Type != transactionType && event.Type != checkInType {
+	if scope != nil {
 		scope.setLastEventID(event.EventID)
 	}
-	return &event.EventID
+	return event.EventID
+}
+
+// captureTransaction sends tx with dsc as the trace header of its envelope.
+func (client *Client) captureTransaction(ctx context.Context, tx *Transaction, dsc map[string]string) {
+	request := applyScopesToTransaction(tx, client, ScopeFromContext(ctx))
+
+	tx.EventID = EventID(uuid())
+	tx.ServerName = cmp.Or(client.options.ServerName, hostname)
+	tx.Release = client.options.Release
+	tx.Dist = client.options.Dist
+	tx.Environment = client.options.Environment
+	tx.Platform = "go"
+	tx.Sdk = *client.sdkInfo()
+
+	for _, processor := range client.transactionProcessors {
+		counts := tx.discardCounts()
+		if tx = processor(tx); tx == nil {
+			counts.Record(client.reports, report.ReasonEventProcessor)
+			return
+		}
+	}
+
+	if client.options.BeforeSendTransaction != nil {
+		counts, spansBefore := tx.discardCounts(), len(tx.Spans)
+		tx = client.options.BeforeSendTransaction(tx, &EventHint{Context: ctx, Request: request})
+		if tx == nil {
+			debuglog.Println("Transaction dropped due to BeforeSendTransaction callback.")
+			counts.Record(client.reports, report.ReasonBeforeSend)
+			return
+		}
+		// Track spans removed by the callback
+		if droppedSpans := spansBefore - len(tx.Spans); droppedSpans > 0 {
+			client.reports.Record(report.ReasonBeforeSend, ratelimit.CategorySpan, uint64(droppedSpans))
+		}
+	}
+
+	if !client.telemetryProcessor.Add(ctx, newTransactionItem(tx, dsc, client.options.BeforeSendTransaction != nil)) {
+		debuglog.Println("Transaction dropped: telemetry buffer full or unavailable")
+	}
 }
 
 func (client *Client) prepareEvent(ctx context.Context, event *Event, scope *Scope, opts captureOptions) *Event {
-	globalScopeProcessors, scopeProcessors := applyScopesToEvent(ctx, event, client, scope, client.options.MaxBreadcrumbs)
+	globalScopeProcessors, scopeProcessors := applyScopesToEvent(ctx, event, client, scope, opts.hint, client.options.MaxBreadcrumbs)
 	if event.Level == "" {
 		event.Level = opts.defaultLevel
 	}
@@ -912,24 +864,18 @@ func (client *Client) prepareEvent(ctx context.Context, event *Event, scope *Sco
 	if event = client.runEventProcessors(event, opts.hint, scopeProcessors); event == nil {
 		return nil
 	}
-	if event = client.runEventProcessors(event, opts.hint, client.eventProcessors); event == nil {
-		return nil
-	}
-	return client.runEventProcessors(event, opts.hint, globalEventProcessors)
+	return client.runEventProcessors(event, opts.hint, client.eventProcessors)
 }
 
 func (client *Client) runEventProcessors(event *Event, hint *EventHint, processors []EventProcessor) *Event {
 	for _, processor := range processors {
 		id := event.EventID
-		counts, spansBefore := event.DiscardCounts(), len(event.Spans)
+		counts := event.discardCounts()
 		event = processor(event, hint)
 		if event == nil {
 			debuglog.Printf("Event dropped by an EventProcessor: %s\n", id)
 			counts.Record(client.reports, report.ReasonEventProcessor)
 			return nil
-		}
-		if droppedSpans := spansBefore - len(event.Spans); event.Type == transactionType && droppedSpans > 0 {
-			client.reports.Record(report.ReasonEventProcessor, ratelimit.CategorySpan, uint64(droppedSpans))
 		}
 	}
 	return event

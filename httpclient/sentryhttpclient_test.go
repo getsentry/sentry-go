@@ -83,25 +83,23 @@ func TestIntegration(t *testing.T) {
 		WantStatus         int
 		WantResponseLength int
 		WantError          bool
-		WantSpan           *sentry.Span
+		WantSpan           *sentry.TransactionSpan
 	}{
 		{
 			RequestMethod:      "GET",
 			RequestURL:         "https://example.com/foo",
 			WantStatus:         200,
 			WantResponseLength: 0,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.request.method":       string("GET"),
 					"http.response.status_code": int(200),
 					"http.response.body.size":   int64(0),
 					"server.address":            string("example.com"),
-					"server.port":               string(""),
 				},
 				Description: "GET https://example.com/foo",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -111,19 +109,18 @@ func TestIntegration(t *testing.T) {
 			TracerOptions:      []sentryhttpclient.SentryRoundTripTracerOption{nil, nil, nil},
 			WantStatus:         200,
 			WantResponseLength: 0,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.query":                string("?baz=123"),
 					"http.request.method":       string("GET"),
 					"http.response.status_code": int(200),
 					"http.response.body.size":   int64(0),
 					"server.address":            string("example.com"),
-					"server.port":               string("443"),
+					"server.port":               int(443),
 				},
 				Description: "GET https://example.com:443/foo/bar",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -133,19 +130,18 @@ func TestIntegration(t *testing.T) {
 			TracerOptions:      []sentryhttpclient.SentryRoundTripTracerOption{},
 			WantStatus:         400,
 			WantResponseLength: 0,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.query":                string("?bar=123&abc=def"),
 					"http.request.method":       string("HEAD"),
 					"http.response.status_code": int(400),
 					"http.response.body.size":   int64(0),
 					"server.address":            string("example.com"),
-					"server.port":               string("8443"),
+					"server.port":               int(8443),
 				},
 				Description: "HEAD https://example.com:8443/foo",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusInvalidArgument,
 			},
 		},
@@ -154,19 +150,18 @@ func TestIntegration(t *testing.T) {
 			RequestURL:         "https://john:verysecurepassword@example.com:4321/secret",
 			WantStatus:         200,
 			WantResponseLength: 1024,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.request.method":               string("POST"),
 					"http.request.header.authorization": string("[Filtered]"),
 					"http.response.status_code":         int(200),
 					"http.response.body.size":           int64(1024),
 					"server.address":                    string("example.com"),
-					"server.port":                       string("4321"),
+					"server.port":                       int(4321),
 				},
 				Description: "POST https://example.com:4321/secret",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -174,16 +169,14 @@ func TestIntegration(t *testing.T) {
 			RequestMethod: "POST",
 			RequestURL:    "https://example.com",
 			WantError:     true,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.request.method": string("POST"),
 					"server.address":      string("example.com"),
-					"server.port":         string(""),
 				},
 				Description: "POST https://example.com",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusInternalError,
 			},
 		},
@@ -191,18 +184,16 @@ func TestIntegration(t *testing.T) {
 			RequestMethod: "OPTIONS",
 			RequestURL:    "https://example.com",
 			WantError:     false,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.request.method":       string("OPTIONS"),
 					"http.response.status_code": int(0),
 					"http.response.body.size":   int64(0),
 					"server.address":            string("example.com"),
-					"server.port":               string(""),
 				},
 				Description: "OPTIONS https://example.com",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -212,19 +203,17 @@ func TestIntegration(t *testing.T) {
 			TracerOptions:      []sentryhttpclient.SentryRoundTripTracerOption{sentryhttpclient.WithTracePropagationTargets([]string{"example.com"}), sentryhttpclient.WithTracePropagationTargets([]string{"example.org"})},
 			WantStatus:         200,
 			WantResponseLength: 0,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.query":                string("?baz=123"),
 					"http.request.method":       string("GET"),
 					"http.response.status_code": int(200),
 					"http.response.body.size":   int64(0),
 					"server.address":            string("example.com"),
-					"server.port":               string(""),
 				},
 				Description: "GET https://example.com/foo/bar",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusOK,
 			},
 		},
@@ -234,30 +223,27 @@ func TestIntegration(t *testing.T) {
 			TracerOptions:      []sentryhttpclient.SentryRoundTripTracerOption{sentryhttpclient.WithTracePropagationTargets([]string{"example.com"})},
 			WantStatus:         200,
 			WantResponseLength: 0,
-			WantSpan: &sentry.Span{
+			WantSpan: &sentry.TransactionSpan{
 				Data: map[string]any{
 					"http.query":                "?baz=123",
 					"http.request.method":       "GET",
 					"http.response.status_code": 200,
 					"http.response.body.size":   int64(0),
 					"server.address":            "example.net",
-					"server.port":               "",
 				},
 				Description: "GET https://example.net/foo/bar",
 				Op:          "http.client",
 				Origin:      "manual",
-				Sampled:     sentry.SampledTrue,
 				Status:      sentry.SpanStatusOK,
 			},
 		},
 	}
 
-	spansCh := make(chan []*sentry.Span, len(tests))
+	spansCh := make(chan []*sentry.TransactionSpan, len(tests))
 
 	sentryClient, err := sentry.NewClient(sentry.ClientOptions{
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
-		BeforeSendTransaction: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+		TracesSampleRate: new(1.0),
+		BeforeSendTransaction: func(event *sentry.Transaction, _ *sentry.EventHint) *sentry.Transaction {
 			spansCh <- event.Spans
 			return event
 		},
@@ -268,8 +254,8 @@ func TestIntegration(t *testing.T) {
 
 	for _, tt := range tests {
 		ctx := contextWithClient(sentryClient)
-		span := sentry.StartSpan(ctx, "fake_parent", sentry.WithTransactionName("Fake Parent"))
-		ctx = span.Context()
+		spanCtx, span := sentry.StartSpan(ctx, "fake_parent", sentry.WithOpName("Fake Parent"))
+		ctx = spanCtx
 
 		request, err := http.NewRequestWithContext(ctx, tt.RequestMethod, tt.RequestURL, nil)
 		if err != nil && !tt.WantError {
@@ -297,22 +283,20 @@ func TestIntegration(t *testing.T) {
 		span.Finish()
 	}
 
-	if ok := sentryClient.Flush(testutils.FlushTimeout()); !ok {
+	if ok := testutils.FlushWithTimeout(sentryClient, testutils.FlushTimeout()); !ok {
 		t.Fatal("sentry.Flush timed out")
 	}
 	close(spansCh)
 
-	var got [][]*sentry.Span
+	var got [][]*sentry.TransactionSpan
 	for e := range spansCh {
 		got = append(got, e)
 	}
 
 	optstrans := cmp.Options{
 		cmpopts.IgnoreFields(
-			sentry.Span{},
+			sentry.TransactionSpan{},
 			"TraceID", "SpanID", "ParentSpanID", "StartTime", "EndTime",
-			"mu", "parent", "sampleRate", "ctx", "dynamicSamplingContext", "recorder", "finishOnce", "contexts",
-			"explicitSampled", "serializedTags", "serializedData", "serializationSafe",
 		),
 		testutils.EquateKeyValueStrings(),
 	}
@@ -387,7 +371,7 @@ func TestDataCollectionCollectsHeadersAndBodies(t *testing.T) {
 				"http.request.header.authorization": "[Filtered]",
 				"http.request.header.cookie":        "session=[Filtered]; theme=dark",
 				"http.request.header.x-custom":      "custom-value",
-				"http.request.body":                 `{"password":"[Filtered]","safe":"keep"}`,
+				"http.request.body.data":            `{"password":"[Filtered]","safe":"keep"}`,
 				"http.response.header.content-type": "application/json",
 				"http.response.header.set-cookie":   "session=[Filtered]; theme=dark",
 			},
@@ -404,7 +388,7 @@ func TestDataCollectionCollectsHeadersAndBodies(t *testing.T) {
 				"http.response.header.content-type": "application/json",
 				"http.response.header.set-cookie":   "session=[Filtered]; theme=dark",
 			},
-			wantAbsent: []string{"http.request.body", "http.response.body"},
+			wantAbsent: []string{"http.request.body.data", "http.response.body"},
 		},
 		{
 			name: "response headers disabled keeps request headers and bodies",
@@ -418,7 +402,7 @@ func TestDataCollectionCollectsHeadersAndBodies(t *testing.T) {
 				"http.request.header.authorization": "[Filtered]",
 				"http.request.header.cookie":        "session=[Filtered]; theme=dark",
 				"http.request.header.x-custom":      "custom-value",
-				"http.request.body":                 `{"password":"[Filtered]","safe":"keep"}`,
+				"http.request.body.data":            `{"password":"[Filtered]","safe":"keep"}`,
 			},
 			wantAbsent: []string{
 				"http.response.header.content-type",
@@ -429,12 +413,11 @@ func TestDataCollectionCollectsHeadersAndBodies(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			spansCh := make(chan []*sentry.Span, 1)
+			spansCh := make(chan []*sentry.TransactionSpan, 1)
 			sentryClient, err := sentry.NewClient(sentry.ClientOptions{
-				EnableTracing:    true,
-				TracesSampleRate: 1.0,
+				TracesSampleRate: new(1.0),
 				DataCollection:   tt.dataCollection,
-				BeforeSendTransaction: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+				BeforeSendTransaction: func(event *sentry.Transaction, _ *sentry.EventHint) *sentry.Transaction {
 					spansCh <- event.Spans
 					return event
 				},
@@ -444,8 +427,8 @@ func TestDataCollectionCollectsHeadersAndBodies(t *testing.T) {
 			}
 
 			ctx := contextWithClient(sentryClient)
-			span := sentry.StartSpan(ctx, "fake_parent", sentry.WithTransactionName("Fake Parent"))
-			ctx = span.Context()
+			spanCtx, span := sentry.StartSpan(ctx, "fake_parent", sentry.WithOpName("Fake Parent"))
+			ctx = spanCtx
 
 			request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://example.com/api",
 				strings.NewReader(`{"password":"secret","safe":"keep"}`))
@@ -483,12 +466,12 @@ func TestDataCollectionCollectsHeadersAndBodies(t *testing.T) {
 			}
 
 			span.Finish()
-			if ok := sentryClient.Flush(testutils.FlushTimeout()); !ok {
+			if ok := testutils.FlushWithTimeout(sentryClient, testutils.FlushTimeout()); !ok {
 				t.Fatal("sentry.Flush timed out")
 			}
 			close(spansCh)
 
-			var got *sentry.Span
+			var got *sentry.TransactionSpan
 			for spans := range spansCh {
 				for _, candidate := range spans {
 					if candidate.Op == "http.client" {
@@ -528,12 +511,11 @@ func (h *headerRoundTripper) RoundTrip(request *http.Request) (*http.Response, e
 }
 
 func TestSetCookieResponseHeadersPreserveAttributes(t *testing.T) {
-	spansCh := make(chan []*sentry.Span, 1)
+	spansCh := make(chan []*sentry.TransactionSpan, 1)
 	sentryClient, err := sentry.NewClient(sentry.ClientOptions{
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
+		TracesSampleRate: new(1.0),
 		DataCollection:   &sentry.DataCollection{},
-		BeforeSendTransaction: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+		BeforeSendTransaction: func(event *sentry.Transaction, _ *sentry.EventHint) *sentry.Transaction {
 			spansCh <- event.Spans
 			return event
 		},
@@ -543,8 +525,8 @@ func TestSetCookieResponseHeadersPreserveAttributes(t *testing.T) {
 	}
 
 	ctx := contextWithClient(sentryClient)
-	span := sentry.StartSpan(ctx, "fake_parent", sentry.WithTransactionName("Fake Parent"))
-	ctx = span.Context()
+	spanCtx, span := sentry.StartSpan(ctx, "fake_parent", sentry.WithOpName("Fake Parent"))
+	ctx = spanCtx
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com/api", nil)
 	if err != nil {
@@ -563,12 +545,12 @@ func TestSetCookieResponseHeadersPreserveAttributes(t *testing.T) {
 	response.Body.Close()
 
 	span.Finish()
-	if ok := sentryClient.Flush(testutils.FlushTimeout()); !ok {
+	if ok := testutils.FlushWithTimeout(sentryClient, testutils.FlushTimeout()); !ok {
 		t.Fatal("sentry.Flush timed out")
 	}
 	close(spansCh)
 
-	var got *sentry.Span
+	var got *sentry.TransactionSpan
 	for spans := range spansCh {
 		for _, candidate := range spans {
 			if candidate.Op == "http.client" {
@@ -587,14 +569,13 @@ func TestSetCookieResponseHeadersPreserveAttributes(t *testing.T) {
 }
 
 func TestIntegration_GlobalClientOptions(t *testing.T) {
-	spansCh := make(chan []*sentry.Span, 1)
+	spansCh := make(chan []*sentry.TransactionSpan, 1)
 
 	err := sentry.Init(sentry.ClientOptions{
-		EnableTracing:           true,
 		TracePropagationTargets: []string{"example.com"},
 		PropagateTraceparent:    true,
-		TracesSampleRate:        1.0,
-		BeforeSendTransaction: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+		TracesSampleRate:        new(1.0),
+		BeforeSendTransaction: func(event *sentry.Transaction, _ *sentry.EventHint) *sentry.Transaction {
 			spansCh <- event.Spans
 			return event
 		},
@@ -604,8 +585,8 @@ func TestIntegration_GlobalClientOptions(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	span := sentry.StartSpan(ctx, "fake_parent", sentry.WithTransactionName("Fake Parent"))
-	ctx = span.Context()
+	spanCtx, span := sentry.StartSpan(ctx, "fake_parent", sentry.WithOpName("Fake Parent"))
+	ctx = spanCtx
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://example.com", nil)
 	if err != nil {
@@ -636,39 +617,35 @@ func TestIntegration_GlobalClientOptions(t *testing.T) {
 	require.Contains(t, response.Request.Header.Get(sentry.SentryBaggageHeader), "sentry-trace_id=")
 	span.Finish()
 
-	if ok := sentry.Flush(testutils.FlushTimeout()); !ok {
+	if ok := testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout()); !ok {
 		t.Fatal("sentry.Flush timed out")
 	}
 	close(spansCh)
 
-	var got []*sentry.Span
+	var got []*sentry.TransactionSpan
 	for e := range spansCh {
 		got = append(got, e...)
 	}
 
 	optstrans := cmp.Options{
 		cmpopts.IgnoreFields(
-			sentry.Span{},
+			sentry.TransactionSpan{},
 			"TraceID", "SpanID", "ParentSpanID", "StartTime", "EndTime",
-			"mu", "parent", "sampleRate", "ctx", "dynamicSamplingContext", "recorder", "finishOnce", "contexts",
-			"explicitSampled", "serializedTags", "serializedData", "serializationSafe",
 		),
 	}
 
 	gotSpan := got[0]
-	wantSpan := &sentry.Span{
+	wantSpan := &sentry.TransactionSpan{
 		Data: map[string]any{
 			"http.request.method":                 string("POST"),
 			"http.response.status_code":           int(200),
 			"http.response.body.size":             int64(48),
 			"http.response.header.content-length": string("48"),
 			"server.address":                      string("example.com"),
-			"server.port":                         string(""),
 		},
 		Description: "POST https://example.com",
 		Op:          "http.client",
 		Origin:      "manual",
-		Sampled:     sentry.SampledTrue,
 		Status:      sentry.SpanStatusOK,
 	}
 
@@ -678,12 +655,11 @@ func TestIntegration_GlobalClientOptions(t *testing.T) {
 }
 
 func TestIntegration_NoParentSpan(t *testing.T) {
-	spansCh := make(chan []*sentry.Span, 1)
+	spansCh := make(chan []*sentry.TransactionSpan, 1)
 
 	sentryClient, err := sentry.NewClient(sentry.ClientOptions{
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
-		BeforeSendTransaction: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+		TracesSampleRate: new(1.0),
+		BeforeSendTransaction: func(event *sentry.Transaction, _ *sentry.EventHint) *sentry.Transaction {
 			spansCh <- event.Spans
 			return event
 		},
@@ -715,12 +691,12 @@ func TestIntegration_NoParentSpan(t *testing.T) {
 
 	response.Body.Close()
 
-	if ok := sentryClient.Flush(testutils.FlushTimeout()); !ok {
+	if ok := testutils.FlushWithTimeout(sentryClient, testutils.FlushTimeout()); !ok {
 		t.Fatal("sentry.Flush timed out")
 	}
 	close(spansCh)
 
-	var got [][]*sentry.Span
+	var got [][]*sentry.TransactionSpan
 	for e := range spansCh {
 		got = append(got, e)
 	}
@@ -755,9 +731,9 @@ func TestIntegration_ResolvesPropagationOptionsFromRequestContext(t *testing.T) 
 			f := sentrytest.NewFixture(t, sentrytest.WithClientOptions(sentry.ClientOptions{
 				TracePropagationTargets: []string{test.target}, PropagateTraceparent: true, Release: "new",
 			}))
-			span := sentry.StartSpan(f.NewContext(context.Background()), "test")
+			spanCtx, span := sentry.StartSpan(f.NewContext(context.Background()), "test")
 			defer span.Finish()
-			request, err := http.NewRequestWithContext(span.Context(), http.MethodGet, "https://example.com", nil)
+			request, err := http.NewRequestWithContext(spanCtx, http.MethodGet, "https://example.com", nil)
 			require.NoError(t, err)
 			const existing = "othervendor=value,sentry-release=old"
 			request.Header.Set(sentry.SentryBaggageHeader, existing)
@@ -796,9 +772,9 @@ func TestRoundTripDoesNotMutateCallerRequest(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			sentrytest.Run(t, func(t *testing.T, fixture *sentrytest.Fixture) {
-				transaction := sentry.StartTransaction(fixture.NewContext(context.Background()), "test")
+				transactionCtx, transaction := sentry.StartSpan(fixture.NewContext(context.Background()), "test")
 				type requestContextKey struct{}
-				requestCtx, cancel := context.WithCancel(context.WithValue(transaction.Context(), requestContextKey{}, "request value"))
+				requestCtx, cancel := context.WithCancel(context.WithValue(transactionCtx, requestContextKey{}, "request value"))
 				defer cancel()
 				request, err := http.NewRequestWithContext(requestCtx, http.MethodPost, "https://example.com/foo", strings.NewReader(`{"key":"value"}`))
 				require.NoError(t, err)
@@ -843,16 +819,14 @@ func TestRoundTripDoesNotMutateCallerRequest(t *testing.T) {
 				}
 				transaction.Finish()
 				fixture.Flush()
-				events := fixture.Events()
-				require.Len(t, events, 1)
-				assert.Equal(t, "transaction", events[0].Type)
-				require.Len(t, events[0].Spans, 3)
-				for _, span := range events[0].Spans {
+				transactions := fixture.Transactions()
+				require.Len(t, transactions, 1)
+				require.Len(t, transactions[0].Spans, 3)
+				for _, span := range transactions[0].Spans {
 					assert.Equal(t, "http.client", span.Op)
 				}
 			}, sentrytest.WithClientOptions(sentry.ClientOptions{
-				EnableTracing:           true,
-				TracesSampleRate:        1.0,
+				TracesSampleRate:        new(1.0),
 				TracePropagationTargets: []string{test.target},
 				PropagateTraceparent:    true,
 			}))
@@ -912,7 +886,6 @@ func TestDataCollectionFiltersQuerySpanData(t *testing.T) {
 				"http.response.body.size":             int64(0),
 				"http.response.header.content-length": "0",
 				"server.address":                      "example.com",
-				"server.port":                         "",
 			},
 			wantDesc: "GET https://example.com/foo",
 		},
@@ -928,7 +901,6 @@ func TestDataCollectionFiltersQuerySpanData(t *testing.T) {
 				"http.response.body.size":             int64(0),
 				"http.response.header.content-length": "0",
 				"server.address":                      "example.com",
-				"server.port":                         "",
 			},
 			wantDesc: "GET https://example.com/foo",
 		},
@@ -936,12 +908,11 @@ func TestDataCollectionFiltersQuerySpanData(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			spansCh := make(chan []*sentry.Span, 1)
+			spansCh := make(chan []*sentry.TransactionSpan, 1)
 			sentryClient, err := sentry.NewClient(sentry.ClientOptions{
-				EnableTracing:    true,
-				TracesSampleRate: 1.0,
+				TracesSampleRate: new(1.0),
 				DataCollection:   tt.dataCollection,
-				BeforeSendTransaction: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+				BeforeSendTransaction: func(event *sentry.Transaction, _ *sentry.EventHint) *sentry.Transaction {
 					spansCh <- event.Spans
 					return event
 				},
@@ -951,8 +922,8 @@ func TestDataCollectionFiltersQuerySpanData(t *testing.T) {
 			}
 
 			ctx := contextWithClient(sentryClient)
-			span := sentry.StartSpan(ctx, "fake_parent", sentry.WithTransactionName("Fake Parent"))
-			ctx = span.Context()
+			spanCtx, span := sentry.StartSpan(ctx, "fake_parent", sentry.WithOpName("Fake Parent"))
+			ctx = spanCtx
 
 			request, err := http.NewRequestWithContext(ctx, http.MethodGet, tt.requestURL, nil)
 			if err != nil {
@@ -966,12 +937,12 @@ func TestDataCollectionFiltersQuerySpanData(t *testing.T) {
 			response.Body.Close()
 			span.Finish()
 
-			if ok := sentryClient.Flush(testutils.FlushTimeout()); !ok {
+			if ok := testutils.FlushWithTimeout(sentryClient, testutils.FlushTimeout()); !ok {
 				t.Fatal("sentry.Flush timed out")
 			}
 			close(spansCh)
 
-			var got *sentry.Span
+			var got *sentry.TransactionSpan
 			for spans := range spansCh {
 				for _, candidate := range spans {
 					if candidate.Op == "http.client" {
@@ -1002,14 +973,15 @@ func TestFrozenBaggageReplacesPreviousTrace(t *testing.T) {
 		want     string
 	}{
 		{name: "third-party members", existing: []string{"othervendor=value", "sentry-release=old,sentry-trace_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,sentry-extra=stale"}, want: "othervendor=value"},
-		{name: "frozen baggage without trace ID", existing: []string{"othervendor=value", "sentry-release=old,sentry-extra=stale"}, incoming: "sentry-public_key=upstream", want: "sentry-public_key=upstream,othervendor=value"},
+		{name: "frozen baggage without trace ID", existing: []string{"othervendor=value", "sentry-release=old,sentry-extra=stale"}, incoming: "sentry-sample_rand=0.5", want: "sentry-sample_rand=0.5,othervendor=value"},
 		{name: "malformed baggage", existing: []string{"not-valid"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			f := sentrytest.NewFixture(t)
 			ctx := f.NewContext(context.Background())
-			sentry.StartTransaction(ctx, "incoming", sentry.ContinueFromHeaders("11111111111111111111111111111111-2222222222222222-1", test.incoming)).Finish()
+			_, transaction := sentry.StartSpan(ctx, "incoming", sentry.ContinueFromHeaders("11111111111111111111111111111111-2222222222222222-1", test.incoming))
+			transaction.Finish()
 			request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
 			require.NoError(t, err)
 			for _, value := range test.existing {
@@ -1095,8 +1067,7 @@ func TestTracePropagationTargets(t *testing.T) {
 				} {
 					t.Run(fmt.Sprintf("%s/client=%t/parent=%t/traceparent=%t", tt.name, clientTargets, parentSpan, propagateTraceparent), func(t *testing.T) {
 						opts := sentry.ClientOptions{
-							EnableTracing:        true,
-							TracesSampleRate:     1,
+							TracesSampleRate:     new(1.0),
 							PropagateTraceparent: propagateTraceparent,
 						}
 						var tracerOptions []sentryhttpclient.SentryRoundTripTracerOption
@@ -1113,8 +1084,7 @@ func TestTracePropagationTargets(t *testing.T) {
 						ctx := fixture.NewContext(context.Background())
 						var transaction *sentry.Span
 						if parentSpan {
-							transaction = sentry.StartTransaction(ctx, "outgoing request")
-							ctx = transaction.Context()
+							ctx, transaction = sentry.StartSpan(ctx, "outgoing request")
 						}
 						request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com/foo", nil)
 						require.NoError(t, err)
@@ -1134,15 +1104,14 @@ func TestTracePropagationTargets(t *testing.T) {
 							transaction.Finish()
 						}
 						fixture.Flush()
-						events := fixture.Events()
 						if !parentSpan {
-							assert.Empty(t, events)
+							assert.Empty(t, fixture.Envelopes())
 							return
 						}
-						require.Len(t, events, 1)
-						assert.Equal(t, "transaction", events[0].Type)
-						require.Len(t, events[0].Spans, 1)
-						span := events[0].Spans[0]
+						transactions := fixture.Transactions()
+						require.Len(t, transactions, 1)
+						require.Len(t, transactions[0].Spans, 1)
+						span := transactions[0].Spans[0]
 						assert.Equal(t, "http.client", span.Op)
 						assert.Equal(t, "GET https://example.com/foo", span.Description)
 						assert.Equal(t, transaction.SpanID, span.ParentSpanID)
