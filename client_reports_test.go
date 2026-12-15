@@ -39,7 +39,7 @@ func TestClientReports_CustomTransport(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			client, err := NewClient(ClientOptions{
 				DisableClientReports: tt.disabled,
-				Transport: &wrappedTransport{Transport: &NoopTransport{}, send: func(context.Context, *protocol.Envelope) error {
+				Transport: &wrappedTransport{Transport: &noopTransport{}, send: func(context.Context, *protocol.Envelope) error {
 					return tt.err
 				}},
 				BeforeSend: func(event *Event, _ *EventHint) *Event {
@@ -278,7 +278,7 @@ func TestClientReports_DiscardCounts(t *testing.T) {
 			telemetry.DiscardCounts{ratelimit.CountTransaction: 1, ratelimit.CountSpan: 3}},
 		{"error with attachments", eventItem{&Event{
 			Attachments: []*Attachment{{Payload: []byte("abc")}, {Payload: []byte("de")}},
-			sdkMetaData: SDKMetaData{scopeAttachments: []*Attachment{{Payload: []byte("scope")}}},
+			sdkMetaData: sdkMetaData{scopeAttachments: []*Attachment{{Payload: []byte("scope")}}},
 		}}, telemetry.DiscardCounts{ratelimit.CountError: 1, ratelimit.CountAttachment: 10}},
 	}
 	for _, tt := range tests {

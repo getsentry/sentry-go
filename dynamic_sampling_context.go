@@ -38,13 +38,6 @@ func DynamicSamplingContextFromHeader(header []byte) (DynamicSamplingContext, er
 	}, nil
 }
 
-func DynamicSamplingContextFromTransaction(span *Span) DynamicSamplingContext {
-	if span == nil {
-		return DynamicSamplingContext{}
-	}
-	return span.dynamicSamplingContextForPropagation()
-}
-
 func dynamicSamplingContextFromTransaction(span *Span, client *Client) DynamicSamplingContext {
 	if !client.IsEnabled() {
 		return DynamicSamplingContext{
@@ -119,18 +112,6 @@ func (d DynamicSamplingContext) String() string {
 	}
 
 	return baggage.String()
-}
-
-// DynamicSamplingContextFromScope returns the scope's propagation DSC.
-// It is safe for concurrent use and freezes an unfrozen scope DSC on first use.
-func DynamicSamplingContextFromScope(scope *Scope, client *Client) DynamicSamplingContext {
-	if scope == nil || !client.IsEnabled() {
-		return DynamicSamplingContext{
-			Entries: map[string]string{},
-			Frozen:  false,
-		}
-	}
-	return scope.propagationContextForPropagation(client).DynamicSamplingContext
 }
 
 func dynamicSamplingContextFromPropagationContext(
