@@ -269,20 +269,19 @@ func (s *Scheduler) processNextBatch() {
 }
 
 func (s *Scheduler) processItems(ctx context.Context, buffer Buffer[Item], category ratelimit.Category, force bool) {
-	var items []Item
-
+	pending := 1
 	if force {
-		items = buffer.Drain()
-	} else {
-		items = buffer.PollIfReady()
+		pending = buffer.Size()
 	}
-
-	if len(items) == 0 {
-		return
-	}
-
-	for _, item := range s.envelopeConvertibles(category, items) {
-		s.sendItem(ctx, item, true)
+	for pending > 0 && ctx.Err() == nil {
+		items := buffer.PollIfReady(force)
+		if len(items) == 0 {
+			return
+		}
+		pending -= len(items)
+		for _, item := range s.envelopeConvertibles(category, items) {
+			s.sendItem(ctx, item, true)
+		}
 	}
 }
 

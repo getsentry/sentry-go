@@ -249,13 +249,13 @@ func (b *BucketedBuffer[T]) PollBatch(maxItems int) []T {
 	return res
 }
 
-func (b *BucketedBuffer[T]) PollIfReady() []T {
+func (b *BucketedBuffer[T]) PollIfReady(force bool) []T {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.bucketCount == 0 {
 		return nil
 	}
-	ready := b.totalItems >= b.batchSize || (b.timeout > 0 && time.Since(b.lastFlushTime) >= b.timeout)
+	ready := force || b.totalItems >= b.batchSize || (b.timeout > 0 && time.Since(b.lastFlushTime) >= b.timeout)
 	if !ready {
 		return nil
 	}
@@ -273,29 +273,6 @@ func (b *BucketedBuffer[T]) PollIfReady() []T {
 	b.bucketCount--
 	b.lastFlushTime = time.Now()
 	return items
-}
-
-func (b *BucketedBuffer[T]) Drain() []T {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.bucketCount == 0 {
-		return nil
-	}
-	res := make([]T, 0, b.totalItems)
-	for i := 0; i < b.bucketCount; i++ {
-		idx := (b.head + i) % b.bucketCapacity
-		bucket := b.buckets[idx]
-		if bucket != nil {
-			res = append(res, bucket.items...)
-			b.buckets[idx] = nil
-		}
-	}
-	b.traceIndex = make(map[string]int)
-	b.head = 0
-	b.tail = 0
-	b.totalItems = 0
-	b.bucketCount = 0
-	return res
 }
 
 func (b *BucketedBuffer[T]) Peek() (T, bool) {
