@@ -293,6 +293,7 @@ type Transport interface {
 | `HTTPTransport.BufferSize` counts events | `HTTPTransport.BufferSize` counts envelopes |
 | `ClientOptions.DisableTelemetryBuffer` | Removed; telemetry is always buffered, including with custom transports |
 | `NoopTransport`, `NewNoopTransport`, and the `Client.Transport` field | Removed. The transport of a client cannot be replaced after creation, so the field was read-only in practice; use `NewNoopClient()` to disable sending |
+| `MockTransport` and `MockLogEntry` | Removed; they were helpers for the SDK's own tests. To assert on telemetry, implement `Transport` and record the envelopes passed to `SendEnvelope`. Delivery is buffered, so call `sentry.Flush(ctx)` before asserting |
 | `sentry.Dsn`, `sentry.NewDsn`, `sentry.DsnParseError` | `protocol.Dsn`, `protocol.NewDsn`, `protocol.DsnParseError`. Custom transports already import `protocol` for `Envelope`, so the root copies were a second name for the same type. `dsn.RequestHeaders()` becomes `dsn.RequestHeaders(sentry.SDKVersion)` |
 
 </details>

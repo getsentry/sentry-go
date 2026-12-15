@@ -1,6 +1,6 @@
 // Package sentrytest provides test fixtures for the Sentry Go SDK.
 //
-// Fixture bundles a context, scope, client, and MockTransport with assertion helpers,
+// Fixture bundles a context, scope, client, and recording transport with assertion helpers,
 // eliminating boilerplate across integration and unit tests.
 //
 // Isolated mode (default) creates a context and scope safe for parallel tests.
@@ -68,7 +68,7 @@ func WithClientOptions(opts sentry.ClientOptions) Option {
 }
 
 // Fixture provides an isolated Sentry environment for testing.
-// It bundles a context, scope, client, and MockTransport with assertion helpers.
+// It bundles a context, scope, client, and recording transport with assertion helpers.
 type Fixture struct {
 	// T is the test context.
 	T testing.TB
@@ -79,11 +79,11 @@ type Fixture struct {
 	// Scope is the fixture's isolated scope.
 	Scope *sentry.Scope
 
-	// Client is the fixture's client, configured with the MockTransport.
+	// Client is the fixture's client, configured with the recording transport.
 	Client *sentry.Client
 
 	// Transport captures all events sent through the client.
-	Transport *sentry.MockTransport
+	Transport *Transport
 
 	// useSynctest indicates the fixture is running inside a synctest bubble.
 	useSynctest bool
@@ -126,7 +126,7 @@ func newFixture(t testing.TB, useSynctest bool, opts ...Option) *Fixture {
 		opt(cfg)
 	}
 
-	transport := &sentry.MockTransport{}
+	transport := &Transport{}
 	cfg.opts.Transport = transport
 
 	if cfg.opts.Dsn == "" {

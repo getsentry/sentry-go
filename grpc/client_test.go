@@ -54,9 +54,9 @@ func (m *mockClientStream) RecvMsg(msg any) error {
 	return nil
 }
 
-func initMockTransport(t *testing.T) *sentry.MockTransport {
+func initMockTransport(t *testing.T) *sentrytest.Transport {
 	t.Helper()
-	transport := &sentry.MockTransport{}
+	transport := &sentrytest.Transport{}
 	require.NoError(t, sentry.Init(sentry.ClientOptions{
 		Transport:        transport,
 		DataCollection:   &sentry.DataCollection{},
@@ -65,7 +65,7 @@ func initMockTransport(t *testing.T) *sentry.MockTransport {
 	return transport
 }
 
-func spanStatusCode(t *testing.T, transport *sentry.MockTransport) int {
+func spanStatusCode(t *testing.T, transport *sentrytest.Transport) int {
 	t.Helper()
 	transactions := transport.Transactions()
 	require.Len(t, transactions, 1)
