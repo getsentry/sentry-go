@@ -29,6 +29,7 @@ type Options struct {
 	// Use this option if you have other panic handlers or want the default
 	// behavior from Go's http package, as documented in
 	// https://golang.org/pkg/net/http/#Handler.
+	// http.ErrAbortHandler is always re-panicked without being reported to Sentry.
 	Repanic bool
 	// WaitForDelivery indicates, in case of a panic, whether to block the
 	// current goroutine and wait until the panic event has been reported to
@@ -131,6 +132,10 @@ func (h *Handler) handle(handler http.Handler) http.HandlerFunc {
 
 func (h *Handler) recoverWithSentry(r *http.Request) {
 	if err := recover(); err != nil {
+		// Preserve net/http's connection abort without reporting an application error.
+		if err == http.ErrAbortHandler {
+			panic(err)
+		}
 		ctx := r.Context()
 		eventID := sentry.Recover(ctx, err)
 		if eventID != "" && h.waitForDelivery {

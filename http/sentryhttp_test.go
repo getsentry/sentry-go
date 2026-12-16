@@ -66,6 +66,57 @@ func TestIncomingBaggageUsesAllHeaderLines(t *testing.T) {
 	handler.ServeHTTP(httptest.NewRecorder(), request)
 }
 
+func TestPanicRecovery(t *testing.T) {
+	t.Parallel()
+
+	wrappedAbort := fmt.Errorf("wrapped: %w", http.ErrAbortHandler)
+	for _, tt := range []struct {
+		name       string
+		value      any
+		repanic    bool
+		wantPanic  bool
+		wantEvents int
+	}{
+		{"abort", http.ErrAbortHandler, false, true, 0},
+		{"abort with repanic", http.ErrAbortHandler, true, true, 0},
+		{"ordinary panic", "test", false, false, 1},
+		{"ordinary panic with repanic", "test", true, true, 1},
+		{"wrapped abort", wrappedAbort, false, false, 1},
+		{"wrapped abort with repanic", wrappedAbort, true, true, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := sentrytest.NewFixture(t)
+			request := httptest.NewRequest(http.MethodGet, "http://example.test/panic", nil)
+			request = request.WithContext(fixture.NewContext(request.Context()))
+			handler := sentryhttp.New(sentryhttp.Options{
+				Repanic:         tt.repanic,
+				WaitForDelivery: true,
+			}).HandleFunc(func(http.ResponseWriter, *http.Request) {
+				panic(tt.value)
+			})
+
+			var recovered any
+			func() {
+				defer func() { recovered = recover() }()
+				handler.ServeHTTP(httptest.NewRecorder(), request)
+			}()
+			var wantPanic any
+			if tt.wantPanic {
+				wantPanic = tt.value
+			}
+			if recovered != wantPanic {
+				t.Errorf("recovered = %v, want %v", recovered, wantPanic)
+			}
+			fixture.Flush()
+			if diff := cmp.Diff(tt.wantEvents, len(fixture.Events())); diff != "" {
+				t.Errorf("Event count mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
 func TestIntegration(t *testing.T) {
 	largePayload := strings.Repeat("Large", 3*1024) // 15 KB
 
