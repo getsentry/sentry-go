@@ -2,6 +2,7 @@ package sentryecho_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -321,6 +322,35 @@ func TestIntegration(t *testing.T) {
 					},
 					Op:     "http.server",
 					Status: sentry.SpanStatusInvalidArgument,
+				}},
+			WantEvent: nil,
+		},
+		{
+			RequestPath: "/error",
+			RoutePath:   "/error",
+			Method:      "GET",
+			WantStatus:  500,
+			Handler: func(*echo.Context) error {
+				return errors.New("boom")
+			},
+			WantTransaction: &sentry.Transaction{
+				Name: "GET /error",
+				Request: &sentry.Request{
+					URL:    "/error",
+					Method: "GET",
+					Headers: map[string]string{
+						"Accept-Encoding": "gzip",
+						"User-Agent":      "Go-http-client/1.1",
+					},
+				},
+				TransactionInfo: &sentry.TransactionInfo{Source: "route"},
+				Trace: sentry.TraceContext{
+					Data: map[string]any{
+						"http.request.method":       http.MethodGet,
+						"http.response.status_code": http.StatusInternalServerError,
+					},
+					Op:     "http.server",
+					Status: sentry.SpanStatusInternalError,
 				}},
 			WantEvent: nil,
 		},

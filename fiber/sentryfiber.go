@@ -3,6 +3,7 @@ package sentryfiber
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -66,7 +67,7 @@ func New(options Options) fiber.Handler {
 	}).handle
 }
 
-func (h *handler) handle(ctx *fiber.Ctx) error {
+func (h *handler) handle(ctx *fiber.Ctx) (err error) {
 	savedCtx := ctx.UserContext()
 	previous, _ := ctx.Locals(contextKey{}).(*storedContext)
 	created := sentry.SpanFromContext(savedCtx) == nil
@@ -102,6 +103,7 @@ func (h *handler) handle(ctx *fiber.Ctx) error {
 	}
 
 	var transaction *sentry.Span
+	var repanicked bool
 	if created {
 		requestCtx, transaction = sentry.StartSpan(
 			requestCtx,
@@ -113,7 +115,20 @@ func (h *handler) handle(ctx *fiber.Ctx) error {
 			// Fiber v2 does not expose whether ctx.Route() originates from a middleware. We keep the
 			// URL-based name (opposite to v3) because middlewares that short-circuits the handler chain can
 			// otherwise replace the ctx.Route(). See https://github.com/getsentry/sentry-go/issues/1361.
+			if repanicked {
+				// Code outside this middleware decides the response, if there is one.
+				transaction.Status = sentry.SpanStatusInternalError
+				transaction.Finish()
+				return
+			}
 			status := ctx.Response().StatusCode()
+			if err != nil {
+				// The error handler runs after this middleware, so the response has no status yet.
+				status = http.StatusInternalServerError
+				if fiberErr, ok := errors.AsType[*fiber.Error](err); ok {
+					status = fiberErr.Code
+				}
+			}
 			transaction.Status = sentry.HTTPtoSpanStatus(status)
 			transaction.SetData("http.response.status_code", status)
 			transaction.Finish()
@@ -124,18 +139,19 @@ func (h *handler) handle(ctx *fiber.Ctx) error {
 
 	scope.SetRequest(r)
 	scope.SetRequestBody(bytes.Clone(ctx.Request().Body()))
-	defer h.recoverWithSentry(requestCtx)
+	defer h.recoverWithSentry(requestCtx, &repanicked)
 
 	return ctx.Next()
 }
 
-func (h *handler) recoverWithSentry(requestCtx context.Context) {
+func (h *handler) recoverWithSentry(requestCtx context.Context, repanicked *bool) {
 	if err := recover(); err != nil {
 		eventID := sentry.Recover(requestCtx, err)
 		if eventID != "" && h.waitForDelivery {
 			util.FlushWithTimeout(sentry.ClientFromContext(requestCtx), h.timeout)
 		}
 		if h.repanic {
+			*repanicked = true
 			panic(err)
 		}
 	}

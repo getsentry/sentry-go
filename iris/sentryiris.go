@@ -71,6 +71,7 @@ func (h *handler) handle(ctx iris.Context) {
 	currentRoute := ctx.GetCurrentRoute()
 
 	var transaction *sentry.Span
+	var repanicked bool
 
 	if created {
 		requestCtx, transaction = sentry.StartSpan(
@@ -80,6 +81,12 @@ func (h *handler) handle(ctx iris.Context) {
 		)
 		transaction.SetData("http.request.method", r.Method)
 		defer func() {
+			if repanicked {
+				// Code outside this middleware decides the response, if there is one.
+				transaction.Status = sentry.SpanStatusInternalError
+				transaction.Finish()
+				return
+			}
 			transaction.SetData("http.response.status_code", ctx.GetStatusCode())
 			transaction.Status = sentry.HTTPtoSpanStatus(ctx.GetStatusCode())
 			transaction.Finish()
@@ -89,11 +96,11 @@ func (h *handler) handle(ctx iris.Context) {
 	r = r.WithContext(requestCtx)
 	ctx.ResetRequest(r)
 	scope.SetRequest(r)
-	defer h.recoverWithSentry(r)
+	defer h.recoverWithSentry(r, &repanicked)
 	ctx.Next()
 }
 
-func (h *handler) recoverWithSentry(r *http.Request) {
+func (h *handler) recoverWithSentry(r *http.Request, repanicked *bool) {
 	if err := recover(); err != nil {
 		// Let net/http abort the connection. Like net/http, don't match wrapped errors.
 		if err == http.ErrAbortHandler {
@@ -105,6 +112,7 @@ func (h *handler) recoverWithSentry(r *http.Request) {
 			util.FlushWithTimeout(sentry.ClientFromContext(ctx), h.timeout)
 		}
 		if h.repanic {
+			*repanicked = true
 			panic(err)
 		}
 	}

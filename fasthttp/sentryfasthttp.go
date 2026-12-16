@@ -102,6 +102,7 @@ func (h *Handler) Handle(handler fasthttp.RequestHandler) fasthttp.RequestHandle
 		}
 
 		var transaction *sentry.Span
+		var repanicked bool
 		if created {
 			requestCtx, transaction = sentry.StartSpan(
 				requestCtx,
@@ -110,6 +111,12 @@ func (h *Handler) Handle(handler fasthttp.RequestHandler) fasthttp.RequestHandle
 			)
 			transaction.SetData("http.request.method", r.Method)
 			defer func() {
+				if repanicked {
+					// Code outside this middleware decides the response, if there is one.
+					transaction.Status = sentry.SpanStatusInternalError
+					transaction.Finish()
+					return
+				}
 				status := ctx.Response.StatusCode()
 				transaction.Status = sentry.HTTPtoSpanStatus(status)
 				transaction.SetData("http.response.status_code", status)
@@ -120,19 +127,20 @@ func (h *Handler) Handle(handler fasthttp.RequestHandler) fasthttp.RequestHandle
 
 		scope.SetRequest(r)
 		scope.SetRequestBody(bytes.Clone(ctx.Request.Body()))
-		defer h.recoverWithSentry(requestCtx, cancel)
+		defer h.recoverWithSentry(requestCtx, cancel, &repanicked)
 
 		handler(ctx)
 	}
 }
 
-func (h *Handler) recoverWithSentry(requestCtx context.Context, cancel context.CancelFunc) {
+func (h *Handler) recoverWithSentry(requestCtx context.Context, cancel context.CancelFunc, repanicked *bool) {
 	if err := recover(); err != nil {
 		eventID := sentry.Recover(requestCtx, err)
 		if eventID != "" && h.waitForDelivery {
 			util.FlushWithTimeout(sentry.ClientFromContext(requestCtx), h.timeout)
 		}
 		if h.repanic {
+			*repanicked = true
 			cancel()
 			panic(err)
 		}
