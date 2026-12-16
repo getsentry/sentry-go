@@ -280,6 +280,7 @@ type Transport interface {
 | `ClientOptions.HTTPTransport`, `HTTPProxy`, `HTTPSProxy`, and `CaCerts` | Removed; set `ClientOptions.HTTPClient`. The default client still reads `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` |
 | `EnableTracing: true, TracesSampleRate: 0.5` | `TracesSampleRate: new(0.5)`. Setting `TracesSampleRate` or `TracesSampler` enables tracing, so a rate no longer does nothing without a second flag |
 | `SampleRate: 0.5` | `SampleRate: new(0.5)`. Unset still sends every event, and `new(0.0)` now drops them all instead of being treated as 1.0 |
+| `TraceIgnoreStatusCodes` unset ignores 404 | Unset ignores 301-303, 305-399 and 401-404. Set `[][]int{{404}}` to keep the old default |
 
 </details>
 
