@@ -414,3 +414,29 @@ func TestConvertErrorToExceptions_UnhashableWrapper_NoPanic(t *testing.T) {
 	var err error = wrapper{unhashableSliceError{"a", "b"}}
 	_ = convertErrorToExceptions(err, -1)
 }
+
+type valueWrapper struct {
+	cause error
+}
+
+func (valueWrapper) Error() string {
+	return "stage failed"
+}
+
+func (w valueWrapper) Unwrap() error {
+	return w.cause
+}
+
+func TestJoinedValueErrorsWithSameMessage(t *testing.T) {
+	err := errors.Join(valueWrapper{errors.New("left")}, valueWrapper{errors.New("right")})
+
+	var got []string
+	for _, exception := range convertErrorToExceptions(err, -1) {
+		got = append(got, exception.Value)
+	}
+
+	want := []string{"right", "stage failed", "left", "stage failed", "stage failed\nstage failed"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("exceptions mismatch (-want +got):\n%s", diff)
+	}
+}
