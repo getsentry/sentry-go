@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.0.0-beta.2
+
+### Breaking Changes 🛠
+
+- `TraceIgnoreStatusCodes` ignores 301-303, 305-399 and 401-404 by default, instead of only 404, and the dropped transactions are counted in client reports. Set `[][]int{{404}}` to keep the old default. by @giortzisg in [#1607](https://github.com/getsentry/sentry-go/pull/1607)
+
+### New Features ✨
+
+- Add sentry.is_localhost to logs and metrics captured during a request by @giortzisg with @sentry-junior in [#1548](https://github.com/getsentry/sentry-go/pull/1548)
+- Read `SENTRY_DEBUG`, `SENTRY_SAMPLE_RATE` and `SENTRY_TRACES_SAMPLE_RATE` when the matching option is not set. If `SENTRY_TRACES_SAMPLE_RATE` is already set in your environment, upgrading enables tracing. by @giortzisg with @sentry-junior in [#1549](https://github.com/getsentry/sentry-go/pull/1549)
+
+### Bug Fixes 🐛
+
+#### Http
+
+- Record failed requests with the right status by @giortzisg in [#1609](https://github.com/getsentry/sentry-go/pull/1609)
+- Let handlers set the status after copying an empty body by @giortzisg in [#1604](https://github.com/getsentry/sentry-go/pull/1604)
+- Preserve `http.ErrAbortHandler` without reporting it by @mjq in [#1600](https://github.com/getsentry/sentry-go/pull/1600)
+
+#### Other
+
+- Classify app and stdlib frames properly in -trimpath builds by @aloneangel45 and @giortzisg in [#1580](https://github.com/getsentry/sentry-go/pull/1580)
+- Keep joined errors that only differ in their cause by @giortzisg in [#1606](https://github.com/getsentry/sentry-go/pull/1606)
+- Stop sending logs and metrics during byte rate limits by @giortzisg in [#1605](https://github.com/getsentry/sentry-go/pull/1605)
+- Drop the previous request body when a scope gets a new request by @giortzisg in [#1603](https://github.com/getsentry/sentry-go/pull/1603)
+- Keep the path of request URLs escaped by @giortzisg in [#1603](https://github.com/getsentry/sentry-go/pull/1603)
+- Record `GET` on HTTP client spans for requests without a method by @giortzisg in [#1603](https://github.com/getsentry/sentry-go/pull/1603)
+- Mask double-quoted strings when the database system is detected from the driver name by @giortzisg in [#1602](https://github.com/getsentry/sentry-go/pull/1602)
+- Re-panic http.ErrAbortHandler without reporting it in gin, echo, negroni and iris by @giortzisg in [#1601](https://github.com/getsentry/sentry-go/pull/1601)
+
 ## 1.0.0-beta.1
 
 ### Breaking Changes 🛠
