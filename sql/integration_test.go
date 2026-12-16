@@ -285,6 +285,36 @@ func TestIntegration_TransactionExecObfuscatesPII(t *testing.T) {
 	}
 }
 
+func TestIntegration_AutodetectedSystemObfuscatesQuotedStrings(t *testing.T) {
+	t.Parallel()
+
+	fakedriver.Register("mariadb", fakedriver.NewCtx())
+	opened, err := sentrysql.Open("mariadb", "")
+	require.NoError(t, err)
+	require.NoError(t, sentrysql.Register("mariadb", fakedriver.NewCtx()))
+	registered, err := sql.Open("sentrysql-mariadb", "")
+	require.NoError(t, err)
+
+	for name, db := range map[string]*sql.DB{"Open": opened, "Register": registered} {
+		t.Run(name, func(t *testing.T) {
+			defer db.Close()
+			sentrytest.Run(t, func(t *testing.T, f *sentrytest.Fixture) {
+				ctx, parent := sentry.StartSpan(f.NewContext(context.Background()), "root")
+				_, err := db.ExecContext(ctx, `DELETE FROM t WHERE name = "alice"`)
+				require.NoError(t, err)
+				parent.Finish()
+				f.Flush()
+
+				const want = "DELETE FROM t WHERE name = ?"
+				span := f.Transactions()[0].Spans[0]
+				if diff := cmp.Diff([]any{want, want}, []any{span.Description, span.Data["db.query.text"]}); diff != "" {
+					t.Errorf("query mismatch (-want +got):\n%s", diff)
+				}
+			}, tracingOpts())
+		})
+	}
+}
+
 func TestIntegration_ErrSkipDoesNotDuplicateSpans(t *testing.T) {
 	t.Parallel()
 

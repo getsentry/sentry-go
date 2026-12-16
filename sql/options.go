@@ -30,15 +30,14 @@ func systemFromDriverName(name string) (DatabaseSystem, bool) {
 type Option func(*config)
 
 type config struct {
-	system         DatabaseSystem
-	dbName         string
-	dbUser         string
-	driverName     string
-	host           string
-	port           int
-	socketAddress  string
-	socketPort     int
-	obfuscatorDBMS sqllexer.DBMSType
+	system        DatabaseSystem
+	dbName        string
+	dbUser        string
+	driverName    string
+	host          string
+	port          int
+	socketAddress string
+	socketPort    int
 }
 
 // WithDatabaseSystem sets the db.system span attribute. Prefer one of the
@@ -104,7 +103,6 @@ func newConfig(opts []Option) *config {
 			opt(c)
 		}
 	}
-	c.obfuscatorDBMS = obfuscatorDBMS(c.system)
 	return c
 }
 
@@ -114,7 +112,7 @@ func (c *config) obfuscateQuery(query string) string {
 	}
 
 	w := queryObfuscator{
-		lexer:    newQueryLexer(query, c.obfuscatorDBMS),
+		lexer:    newQueryLexer(query, obfuscatorDBMS(c.system)),
 		sqlite:   c.system == SystemSQLite,
 		capacity: len(query),
 	}
