@@ -13,6 +13,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	sentryecho "github.com/getsentry/sentry-go/echo"
+	"github.com/getsentry/sentry-go/internal/sentrytest"
 	"github.com/getsentry/sentry-go/internal/testutils"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -553,4 +554,23 @@ func TestUnwrapResponseError(t *testing.T) {
 	if _, ok := tx.Trace.Data["http.response.status_code"]; ok {
 		t.Errorf("when UnwrapResponse fails, expected no http.response.status_code to be set")
 	}
+}
+
+func TestAbortHandler(t *testing.T) {
+	fixture := sentrytest.NewFixture(t)
+	router := echo.New()
+	router.Use(sentryecho.New(sentryecho.Options{}))
+	router.GET("/", func(*echo.Context) error { panic(http.ErrAbortHandler) })
+
+	defer func() {
+		if diff := cmp.Diff(http.ErrAbortHandler, recover(), cmpopts.EquateErrors()); diff != "" {
+			t.Errorf("Panic mismatch (-want +got):\n%s", diff)
+		}
+		fixture.Flush()
+		if diff := cmp.Diff(0, len(fixture.Events())); diff != "" {
+			t.Errorf("Event count mismatch (-want +got):\n%s", diff)
+		}
+	}()
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	router.ServeHTTP(httptest.NewRecorder(), request.WithContext(fixture.NewContext(request.Context())))
 }

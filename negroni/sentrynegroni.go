@@ -87,6 +87,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.Ha
 
 func (h *handler) recoverWithSentry(r *http.Request) {
 	if err := recover(); err != nil {
+		// Let net/http abort the connection. Like net/http, don't match wrapped errors.
+		if err == http.ErrAbortHandler {
+			panic(err)
+		}
 		ctx := r.Context()
 		eventID := sentry.Recover(ctx, err)
 		if eventID != "" && h.waitForDelivery {
