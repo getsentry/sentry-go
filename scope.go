@@ -726,7 +726,7 @@ func mergeScopeAttributes(
 		if !scope.user.IsEmpty() {
 			user = scope.user
 		}
-		if scope.request != nil {
+		if _, ok := attrs["sentry.is_localhost"]; !ok && scope.request != nil {
 			attrs["sentry.is_localhost"] = attribute.BoolValue(scope.requestIsLocalhost)
 		}
 		maps.Copy(attrs, scope.attributes)

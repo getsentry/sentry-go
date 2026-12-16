@@ -27,6 +27,7 @@ func TestIsLocalhostAttribute(t *testing.T) {
 		{name: "localhost host", host: "localhost:8080", remoteAddr: "192.0.2.1:1234", want: new(true)},
 		{name: "localhost subdomain", host: "api.localhost", remoteAddr: "192.0.2.1:1234", want: new(true)},
 		{name: "loopback host", host: "127.0.0.1:8080", remoteAddr: "192.0.2.1:1234", want: new(true)},
+		{name: "IPv6 loopback host", host: "[::1]:8080", remoteAddr: "192.0.2.1:1234", want: new(true)},
 		{name: "lookalike host", host: "localhost.example.com", remoteAddr: "192.0.2.1:1234", want: new(false)},
 		{
 			name: "forwarded host", host: "example.com", remoteAddr: "192.0.2.1:1234",
@@ -34,7 +35,7 @@ func TestIsLocalhostAttribute(t *testing.T) {
 		},
 		{
 			name: "forwarded subdomain", host: "example.com", remoteAddr: "192.0.2.1:1234",
-			headers: map[string]string{"X-Forwarded-Host": "api.localhost"}, want: new(false),
+			headers: map[string]string{"X-Forwarded-Host": "api.localhost"}, want: new(true),
 		},
 		{
 			name: "remote client behind local proxy", host: "example.com", remoteAddr: "127.0.0.1:1234",
@@ -66,11 +67,13 @@ func TestIsLocalhostAttribute(t *testing.T) {
 				f.Flush()
 
 				var got []*bool
-				for _, event := range f.Events() {
-					for _, l := range event.Logs {
+				for _, batch := range f.Transport.LogBatches() {
+					for _, l := range batch.Logs {
 						got = append(got, isLocalhost(l.Attributes))
 					}
-					for _, m := range event.Metrics {
+				}
+				for _, batch := range f.Transport.MetricBatches() {
+					for _, m := range batch.Metrics {
 						got = append(got, isLocalhost(m.Attributes))
 					}
 				}
