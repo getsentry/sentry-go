@@ -67,7 +67,7 @@ func TestIntegration(t *testing.T) {
 				t.Errorf("request context in error handler: %v", err)
 			}
 			sentry.CaptureError(requestCtx, e)
-			return nil
+			return c.SendStatus(http.StatusInternalServerError)
 		},
 	})
 
@@ -318,7 +318,7 @@ func TestIntegration(t *testing.T) {
 		{
 			Path:       "/post/error-handler",
 			Method:     "POST",
-			WantStatus: 200,
+			WantStatus: 500,
 
 			WantEvent: &sentry.Event{
 				Level: sentry.LevelError,
@@ -353,10 +353,10 @@ func TestIntegration(t *testing.T) {
 				Trace: sentry.TraceContext{
 					Data: map[string]any{
 						"http.request.method":       http.MethodPost,
-						"http.response.status_code": http.StatusOK,
+						"http.response.status_code": http.StatusInternalServerError,
 					},
 					Op:     "http.server",
-					Status: sentry.SpanStatusOK,
+					Status: sentry.SpanStatusInternalError,
 				},
 			},
 		},
@@ -400,7 +400,7 @@ func TestIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Request %q failed: %s", tt.Path, err)
 		}
-		if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode != tt.WantStatus {
 			t.Errorf("Status code = %d", resp.StatusCode)
 		}
 	}

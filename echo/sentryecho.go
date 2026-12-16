@@ -15,9 +15,6 @@ import (
 const (
 	// sdkIdentifier is the identifier of the Echo SDK.
 	sdkIdentifier = "sentry.go.echo"
-
-	// errorKey is used as a key to store the error on the *echo.Context.
-	errorKey = "error"
 )
 
 type handler struct {
@@ -58,7 +55,7 @@ func GetContext(ctx *echo.Context) context.Context {
 }
 
 func (h *handler) handle(next echo.HandlerFunc) echo.HandlerFunc {
-	return func(ctx *echo.Context) error {
+	return func(ctx *echo.Context) (err error) {
 		r := ctx.Request()
 		created := sentry.SpanFromContext(r.Context()) == nil
 		requestCtx, scope := sentry.WithScope(r.Context())
@@ -81,6 +78,7 @@ func (h *handler) handle(next echo.HandlerFunc) echo.HandlerFunc {
 		}
 
 		var transaction *sentry.Span
+		var repanicked bool
 
 		if created {
 			requestCtx, transaction = sentry.StartSpan(
@@ -90,17 +88,15 @@ func (h *handler) handle(next echo.HandlerFunc) echo.HandlerFunc {
 			)
 			transaction.SetData("http.request.method", r.Method)
 			defer func() {
-				var status int
-				if resp, err := echo.UnwrapResponse(ctx.Response()); err == nil && resp.Status != 0 {
-					status = resp.Status
+				if repanicked {
+					// Code outside this middleware decides the response, if there is one.
+					transaction.Status = sentry.SpanStatusInternalError
+					transaction.Finish()
+					return
 				}
-				if err := ctx.Get(errorKey); err != nil {
-					if coder, ok := err.(echo.HTTPStatusCoder); ok {
-						status = coder.StatusCode()
-					}
-				}
-
-				if status == 0 {
+				// The error handler runs after this middleware, so the response has no status yet.
+				resp, status := echo.ResolveResponseStatus(ctx.Response(), err)
+				if resp == nil && err == nil {
 					debuglog.Printf("sentryecho: unable to determine HTTP response status code")
 				} else {
 					transaction.Status = sentry.HTTPtoSpanStatus(status)
@@ -113,19 +109,13 @@ func (h *handler) handle(next echo.HandlerFunc) echo.HandlerFunc {
 		r = r.WithContext(requestCtx)
 		ctx.SetRequest(r)
 		scope.SetRequest(r)
-		defer h.recoverWithSentry(r)
+		defer h.recoverWithSentry(r, &repanicked)
 
-		err := next(ctx)
-		if err != nil {
-			// Store the error so it can be used in the deferred function
-			ctx.Set(errorKey, err)
-		}
-
-		return err
+		return next(ctx)
 	}
 }
 
-func (h *handler) recoverWithSentry(r *http.Request) {
+func (h *handler) recoverWithSentry(r *http.Request, repanicked *bool) {
 	if err := recover(); err != nil {
 		ctx := r.Context()
 		eventID := sentry.Recover(ctx, err)
@@ -133,6 +123,7 @@ func (h *handler) recoverWithSentry(r *http.Request) {
 			util.FlushWithTimeout(sentry.ClientFromContext(ctx), h.timeout)
 		}
 		if h.repanic {
+			*repanicked = true
 			panic(err)
 		}
 	}

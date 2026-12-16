@@ -101,6 +101,7 @@ func (h *Handler) handle(handler http.Handler) http.HandlerFunc {
 		}
 
 		var transaction *sentry.Span
+		var repanicked bool
 		rw := httputils.NewWrapResponseWriter(w, r.ProtoMajor)
 		if created {
 			ctx, transaction = sentry.StartSpan(ctx,
@@ -115,6 +116,12 @@ func (h *Handler) handle(handler http.Handler) http.HandlerFunc {
 					transaction.Name = traceutils.GetHTTPSpanName(r)
 					transaction.Source = sentry.SourceRoute
 				}
+				if repanicked {
+					// Code outside this middleware decides the response, if there is one.
+					transaction.Status = sentry.SpanStatusInternalError
+					transaction.Finish()
+					return
+				}
 				status := rw.Status()
 				transaction.Status = sentry.HTTPtoSpanStatus(status)
 				transaction.SetData("http.response.status_code", status)
@@ -124,13 +131,13 @@ func (h *Handler) handle(handler http.Handler) http.HandlerFunc {
 
 		r = r.WithContext(ctx)
 		scope.SetRequest(r)
-		defer h.recoverWithSentry(r)
+		defer h.recoverWithSentry(r, &repanicked)
 
 		handler.ServeHTTP(rw, r)
 	}
 }
 
-func (h *Handler) recoverWithSentry(r *http.Request) {
+func (h *Handler) recoverWithSentry(r *http.Request, repanicked *bool) {
 	if err := recover(); err != nil {
 		// Preserve net/http's connection abort without reporting an application error.
 		if err == http.ErrAbortHandler {
@@ -142,6 +149,7 @@ func (h *Handler) recoverWithSentry(r *http.Request) {
 			util.FlushWithTimeout(sentry.ClientFromContext(ctx), h.timeout)
 		}
 		if h.repanic {
+			*repanicked = true
 			panic(err)
 		}
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/gofiber/fiber/v2"
 	fiberv3 "github.com/gofiber/fiber/v3"
+	"github.com/google/go-cmp/cmp"
 	"github.com/kataras/iris/v12"
 	"github.com/labstack/echo/v5"
 	"github.com/urfave/negroni/v3"
@@ -41,6 +42,12 @@ func requireRequestSignalsLinked(t *testing.T, f *sentrytest.Fixture, traceID se
 		linkedLogEvent(traceID, spanID, identifier+" linked log"),
 		linkedMetricEvent(traceID, spanID, identifier+".linked.metric", 1),
 	)
+
+	trace := f.Transactions()[0].Trace
+	want := []any{nil, sentry.SpanStatusInternalError}
+	if diff := cmp.Diff(want, []any{trace.Data["http.response.status_code"], trace.Status}); diff != "" {
+		t.Errorf("status of the panicked request mismatch (-want +got):\n%s", diff)
+	}
 }
 
 func TestHTTPFamilyIntegrationsLinkManualErrorsLogsMetricsAndPanicsToOTel(t *testing.T) {
@@ -54,13 +61,16 @@ func TestHTTPFamilyIntegrationsLinkManualErrorsLogsMetricsAndPanicsToOTel(t *tes
 			baseCtx := f.NewContext(context.Background())
 			logger := sentry.NewLogger(baseCtx)
 			meter := sentry.NewMeter(baseCtx)
-			handler := sentryhttp.New(sentryhttp.Options{WaitForDelivery: true}).HandleFunc(func(_ http.ResponseWriter, r *http.Request) {
+			handler := sentryhttp.New(sentryhttp.Options{Repanic: true, WaitForDelivery: true}).HandleFunc(func(_ http.ResponseWriter, r *http.Request) {
 				sendSignals(r.Context(), identifier, logger, meter)
 			})
 
 			req := httptest.NewRequest(http.MethodGet, "http://example.com/test", nil)
 			req = req.WithContext(f.NewContext(otelCtx))
-			handler.ServeHTTP(httptest.NewRecorder(), req)
+			func() {
+				defer func() { _ = recover() }()
+				handler.ServeHTTP(httptest.NewRecorder(), req)
+			}()
 
 			f.Flush()
 			requireRequestSignalsLinked(t, f, traceID, spanID, identifier)
@@ -77,10 +87,11 @@ func TestHTTPFamilyIntegrationsLinkManualErrorsLogsMetricsAndPanicsToOTel(t *tes
 			gin.SetMode(gin.ReleaseMode)
 			router := gin.New()
 			router.Use(func(c *gin.Context) {
+				defer func() { _ = recover() }()
 				c.Request = c.Request.WithContext(f.NewContext(otelCtx))
 				c.Next()
 			})
-			router.Use(sentrygin.New(sentrygin.Options{WaitForDelivery: true}))
+			router.Use(sentrygin.New(sentrygin.Options{Repanic: true, WaitForDelivery: true}))
 			router.GET("/test", func(c *gin.Context) {
 				sendSignals(c.Request.Context(), identifier, logger, meter)
 			})
@@ -103,11 +114,12 @@ func TestHTTPFamilyIntegrationsLinkManualErrorsLogsMetricsAndPanicsToOTel(t *tes
 			e := echo.New()
 			e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 				return func(c *echo.Context) error {
+					defer func() { _ = recover() }()
 					c.SetRequest(c.Request().WithContext(f.NewContext(otelCtx)))
 					return next(c)
 				}
 			})
-			e.Use(sentryecho.New(sentryecho.Options{WaitForDelivery: true}))
+			e.Use(sentryecho.New(sentryecho.Options{Repanic: true, WaitForDelivery: true}))
 			e.GET("/test", func(c *echo.Context) error {
 				sendSignals(c.Request().Context(), identifier, logger, meter)
 				return nil
@@ -130,9 +142,10 @@ func TestHTTPFamilyIntegrationsLinkManualErrorsLogsMetricsAndPanicsToOTel(t *tes
 			meter := sentry.NewMeter(baseCtx)
 			n := negroni.New()
 			n.Use(negroni.HandlerFunc(func(w http.ResponseWriter, r *http.Request, next http.HandlerFunc) {
+				defer func() { _ = recover() }()
 				next(w, r.WithContext(f.NewContext(otelCtx)))
 			}))
-			n.Use(sentrynegroni.New(sentrynegroni.Options{WaitForDelivery: true}))
+			n.Use(sentrynegroni.New(sentrynegroni.Options{Repanic: true, WaitForDelivery: true}))
 			n.UseHandler(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 				sendSignals(r.Context(), identifier, logger, meter)
 			}))
@@ -154,10 +167,11 @@ func TestHTTPFamilyIntegrationsLinkManualErrorsLogsMetricsAndPanicsToOTel(t *tes
 			meter := sentry.NewMeter(baseCtx)
 			app := iris.New()
 			app.Use(func(ctx iris.Context) {
+				defer func() { _ = recover() }()
 				ctx.ResetRequest(ctx.Request().WithContext(f.NewContext(otelCtx)))
 				ctx.Next()
 			})
-			app.Use(sentryiris.New(sentryiris.Options{WaitForDelivery: true}))
+			app.Use(sentryiris.New(sentryiris.Options{Repanic: true, WaitForDelivery: true}))
 			app.Get("/test", func(ctx iris.Context) {
 				sendSignals(ctx.Request().Context(), identifier, logger, meter)
 			})
@@ -185,10 +199,11 @@ func TestHTTPFamilyIntegrationsLinkManualErrorsLogsMetricsAndPanicsToOTel(t *tes
 		meter := sentry.NewMeter(baseCtx)
 		app := fiber.New()
 		app.Use(func(c *fiber.Ctx) error {
+			defer func() { _ = recover() }()
 			c.SetUserContext(f.NewContext(otelCtx))
 			return c.Next()
 		})
-		app.Use(sentryfiber.New(sentryfiber.Options{WaitForDelivery: true}))
+		app.Use(sentryfiber.New(sentryfiber.Options{Repanic: true, WaitForDelivery: true}))
 		app.Get("/test", func(c *fiber.Ctx) error {
 			sendSignals(c.UserContext(), identifier, logger, meter)
 			return nil
@@ -215,10 +230,11 @@ func TestHTTPFamilyIntegrationsLinkManualErrorsLogsMetricsAndPanicsToOTel(t *tes
 		meter := sentry.NewMeter(baseCtx)
 		app := fiberv3.New()
 		app.Use(func(c fiberv3.Ctx) error {
+			defer func() { _ = recover() }()
 			c.SetContext(f.NewContext(otelCtx))
 			return c.Next()
 		})
-		app.Use(sentryfiberv3.New(sentryfiberv3.Options{WaitForDelivery: true}))
+		app.Use(sentryfiberv3.New(sentryfiberv3.Options{Repanic: true, WaitForDelivery: true}))
 		app.Get("/test", func(c fiberv3.Ctx) error {
 			sendSignals(c.Context(), identifier, logger, meter)
 			return nil
@@ -243,7 +259,7 @@ func TestHTTPFamilyIntegrationsLinkManualErrorsLogsMetricsAndPanicsToOTel(t *tes
 			baseCtx := f.NewContext(context.Background())
 			logger := sentry.NewLogger(baseCtx)
 			meter := sentry.NewMeter(baseCtx)
-			handler := sentryfasthttp.New(sentryfasthttp.Options{WaitForDelivery: true}).Handle(func(ctx *fasthttp.RequestCtx) {
+			handler := sentryfasthttp.New(sentryfasthttp.Options{Repanic: true, WaitForDelivery: true}).Handle(func(ctx *fasthttp.RequestCtx) {
 				sendSignals(sentryfasthttp.GetContext(ctx), identifier, logger, meter)
 			})
 
@@ -251,7 +267,10 @@ func TestHTTPFamilyIntegrationsLinkManualErrorsLogsMetricsAndPanicsToOTel(t *tes
 			ctx.Request.SetRequestURI("http://example.com/test")
 			ctx.Request.Header.SetMethod(http.MethodGet)
 			sentryfasthttp.SetContext(f.NewContext(otelCtx), ctx)
-			handler(ctx)
+			func() {
+				defer func() { _ = recover() }()
+				handler(ctx)
+			}()
 
 			f.Flush()
 			requireRequestSignalsLinked(t, f, traceID, spanID, identifier)

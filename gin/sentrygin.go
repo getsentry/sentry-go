@@ -78,6 +78,7 @@ func (h *handler) handle(c *gin.Context) {
 	}
 
 	var transaction *sentry.Span
+	var repanicked bool
 
 	if created {
 		ctx, transaction = sentry.StartSpan(
@@ -87,6 +88,12 @@ func (h *handler) handle(c *gin.Context) {
 		)
 		transaction.SetData("http.request.method", c.Request.Method)
 		defer func() {
+			if repanicked {
+				// Code outside this middleware decides the response, if there is one.
+				transaction.Status = sentry.SpanStatusInternalError
+				transaction.Finish()
+				return
+			}
 			status := c.Writer.Status()
 			transaction.Status = sentry.HTTPtoSpanStatus(status)
 			transaction.SetData("http.response.status_code", status)
@@ -96,12 +103,12 @@ func (h *handler) handle(c *gin.Context) {
 
 	c.Request = c.Request.WithContext(ctx)
 	scope.SetRequest(c.Request)
-	defer h.recoverWithSentry(c.Request)
+	defer h.recoverWithSentry(c.Request, &repanicked)
 
 	c.Next()
 }
 
-func (h *handler) recoverWithSentry(r *http.Request) {
+func (h *handler) recoverWithSentry(r *http.Request, repanicked *bool) {
 	if err := recover(); err != nil {
 		if !isBrokenPipeError(err) {
 			ctx := r.Context()
@@ -111,6 +118,7 @@ func (h *handler) recoverWithSentry(r *http.Request) {
 			}
 		}
 		if h.repanic {
+			*repanicked = true
 			panic(err)
 		}
 	}
