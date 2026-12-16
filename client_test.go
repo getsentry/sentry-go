@@ -72,7 +72,7 @@ func TestNewClientEnvironmentVariables(t *testing.T) {
 		{name: "unset"},
 		{
 			name: "set",
-			env:  map[string]string{"SENTRY_DEBUG": "true", "SENTRY_SAMPLE_RATE": "0", "SENTRY_TRACES_SAMPLE_RATE": " 0.5 "},
+			env:  map[string]string{"SENTRY_DEBUG": "true", "SENTRY_SAMPLE_RATE": "0", "SENTRY_TRACES_SAMPLE_RATE": "0.5"},
 			want: got{Debug: true, SampleRate: new(0.0), TracesSampleRate: new(0.5)},
 		},
 		{

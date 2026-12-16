@@ -27,7 +27,7 @@ func monotonicTimeSince(start time.Time) (end time.Time) {
 // sampleRateFromEnv returns the sample rate in the environment variable key, or
 // nil when it is unset or not a number in [0.0, 1.0].
 func sampleRateFromEnv(key string) *float64 {
-	value := strings.TrimSpace(os.Getenv(key))
+	value := os.Getenv(key)
 	if value == "" {
 		return nil
 	}
