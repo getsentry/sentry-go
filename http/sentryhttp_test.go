@@ -10,6 +10,7 @@ import (
 	"net/textproto"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/getsentry/sentry-go"
@@ -550,6 +551,45 @@ func TestInformationalResponsePreservesFinalStatus(t *testing.T) {
 			traceContext := transactions[0].Trace
 			require.Equal(t, float64(tt.status), traceContext.Data["http.response.status_code"])
 			require.Equal(t, sentry.HTTPtoSpanStatus(tt.status), traceContext.Status)
+		})
+	}
+}
+
+func TestEmptyCopyKeepsStatus(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name   string
+		source io.Reader
+		status int
+	}{
+		{"empty source", strings.NewReader(""), http.StatusNoContent},
+		{"failing source", iotest.ErrReader(io.ErrUnexpectedEOF), http.StatusServiceUnavailable},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := sentrytest.NewFixture(t, sentrytest.WithClientOptions(sentry.ClientOptions{TracesSampleRate: new(1.0)}))
+			handler := sentryhttp.New(sentryhttp.Options{}).HandleFunc(func(w http.ResponseWriter, _ *http.Request) {
+				// Hide WriteTo, so that io.Copy uses ReadFrom of the response writer.
+				_, _ = io.Copy(w, struct{ io.Reader }{tt.source})
+				w.WriteHeader(tt.status)
+			})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				handler.ServeHTTP(w, r.WithContext(fixture.NewContext(r.Context())))
+			}))
+			defer server.Close()
+
+			response, err := server.Client().Get(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			fixture.Flush()
+
+			got := []any{response.StatusCode, fixture.Transactions()[0].Trace.Data["http.response.status_code"]}
+			if diff := cmp.Diff([]any{tt.status, float64(tt.status)}, got); diff != "" {
+				t.Errorf("response and transaction status mismatch (-want +got):\n%s", diff)
+			}
 		})
 	}
 }

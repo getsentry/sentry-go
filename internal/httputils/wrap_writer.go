@@ -212,8 +212,11 @@ func (f *httpFancyWriter) ReadFrom(r io.Reader) (int64, error) {
 		return n, err
 	}
 	rf := f.ResponseWriter.(io.ReaderFrom)
-	f.maybeWriteHeader()
 	n, err := rf.ReadFrom(r)
+	// Without any bytes, the handler can still choose the status.
+	if n > 0 {
+		f.wroteHeader = true
+	}
 	f.bytes += int(n)
 	return n, err
 }
