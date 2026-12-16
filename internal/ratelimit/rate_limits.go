@@ -43,6 +43,13 @@ func parseXSentryRateLimits(s string, now time.Time) Map {
 		}
 		for category := range strings.SplitSeq(categories, ";") {
 			c := Category(strings.ToLower(strings.TrimSpace(category)))
+			// Items are sent whole, so a byte quota limits the items as well.
+			switch c {
+			case CategoryLogByte:
+				c = CategoryLog
+			case CategoryTraceMetricByte:
+				c = CategoryTraceMetric
+			}
 			if _, ok := knownCategories[c]; !ok {
 				// skip unknown categories, keep m small
 				continue

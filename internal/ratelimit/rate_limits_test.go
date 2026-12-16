@@ -64,6 +64,19 @@ func TestParseXSentryRateLimits(t *testing.T) {
 			},
 		},
 		{
+			// byte quotas limit the category that the bytes belong to
+			"9:log_byte, 10:trace_metric_byte;error",
+			Map{
+				CategoryLog:         Deadline(now.Add(9 * time.Second)),
+				CategoryTraceMetric: Deadline(now.Add(10 * time.Second)),
+				CategoryError:       Deadline(now.Add(10 * time.Second)),
+			},
+		},
+		{
+			"20:log_byte, 10:log_item",
+			Map{CategoryLog: Deadline(now.Add(20 * time.Second))},
+		},
+		{
 			"30:error:scope1, 20:error:scope2, 40:error",
 			Map{CategoryError: Deadline(now.Add(40 * time.Second))},
 		},
