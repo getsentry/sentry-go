@@ -19,7 +19,7 @@ func TestCaptureMergesScopeSnapshotAndEvent(t *testing.T) {
 	global.SetUser(User{ID: "global"})
 	global.SetFingerprint([]string{"global"})
 	global.SetLevel(LevelWarning)
-	global.AddBreadcrumb(&Breadcrumb{Message: "global"}, defaultMaxBreadcrumbs)
+	AddBreadcrumb(ContextWithScope(context.Background(), global), &Breadcrumb{Message: "global"})
 	global.AddAttachment(&Attachment{Filename: "global.txt"})
 
 	ctx, current := WithScope(context.Background())
@@ -28,7 +28,7 @@ func TestCaptureMergesScopeSnapshotAndEvent(t *testing.T) {
 	current.SetUser(User{ID: "current"})
 	current.SetFingerprint([]string{"current"})
 	current.SetLevel(LevelError)
-	current.AddBreadcrumb(&Breadcrumb{Message: "current"}, defaultMaxBreadcrumbs)
+	AddBreadcrumb(ContextWithScope(context.Background(), current), &Breadcrumb{Message: "current"})
 	current.AddAttachment(&Attachment{Filename: "current.txt"})
 
 	event := &Event{
@@ -42,7 +42,7 @@ func TestCaptureMergesScopeSnapshotAndEvent(t *testing.T) {
 	}
 
 	client, transport := newCaptureTestClient(t, ClientOptions{MaxBreadcrumbs: defaultMaxBreadcrumbs})
-	require.NotNil(t, CaptureEvent(ContextWithClient(ctx, client), event, WithLevel(LevelDebug)))
+	require.NotEmpty(t, CaptureEvent(ContextWithClient(ctx, client), event, WithLevel(LevelDebug)))
 	captured := requireSingleEvent(t, transport)
 
 	want := &Event{
@@ -59,6 +59,33 @@ func TestCaptureMergesScopeSnapshotAndEvent(t *testing.T) {
 	); diff != "" {
 		t.Error(diff)
 	}
+
+	t.Run("transaction", func(t *testing.T) {
+		ctx, scope := WithScope(ctx)
+		scope.SetContext(traceContextKey, Context{"source": "scope"})
+		var seen map[string]Context
+		client, transport := newCaptureTestClient(t, ClientOptions{
+			BeforeSendTransaction: func(tx *Transaction, _ *EventHint) *Transaction {
+				seen = tx.Contexts
+				return tx
+			},
+		})
+		client.captureTransaction(ContextWithClient(ctx, client), &Transaction{
+			Tags:     map[string]string{"event": "event", "shared": "event"},
+			Contexts: map[string]Context{"shared": {"source": "event"}},
+		}, nil)
+		want := &Transaction{
+			Tags:     map[string]string{"global": "global", "current": "current", "event": "event", "shared": "event"},
+			Contexts: map[string]Context{"shared": {"source": "event"}},
+			User:     User{ID: "current"},
+		}
+		if diff := cmp.Diff(want, transport.Transactions()[0],
+			cmpopts.IgnoreFields(Transaction{}, "EventID", "Sdk", "Platform", "Release", "ServerName", "Trace"),
+		); diff != "" {
+			t.Error(diff)
+		}
+		require.NotContains(t, seen, traceContextKey)
+	})
 
 	t.Run("scope DSC follows matching trace and event DSC", func(t *testing.T) {
 		traceID, spanID := TraceID{0xab}, SpanID{2}
@@ -92,7 +119,7 @@ func TestCaptureMergesScopeSnapshotAndEvent(t *testing.T) {
 				scope.SetPropagationContext(PropagationContext{TraceID: dscTraceID, SpanID: spanID, DynamicSamplingContext: dsc})
 				client, transport := newCaptureTestClient(t, ClientOptions{})
 				ctx := ContextWithClient(ContextWithScope(context.Background(), scope), client)
-				event := &Event{sdkMetaData: SDKMetaData{dsc: test.eventDSC}}
+				event := &Event{sdkMetaData: sdkMetaData{dsc: test.eventDSC}}
 				var native *Span
 				if test.nativeSpanID != zeroSpanID {
 					native = &Span{TraceID: traceID, SpanID: test.nativeSpanID, Op: "db.query", Description: "read users", Status: SpanStatusOK, Data: map[string]any{"query": "users"}}
@@ -106,7 +133,7 @@ func TestCaptureMergesScopeSnapshotAndEvent(t *testing.T) {
 				case "external":
 					client.externalTraceResolver = testExternalResolverFunc(func(context.Context) (TraceID, SpanID, Sampled, bool) { return traceID, spanID, SampledUndefined, true })
 				}
-				require.NotNil(t, CaptureEvent(ctx, event))
+				require.NotEmpty(t, CaptureEvent(ctx, event))
 				captured := requireSingleEvent(t, transport)
 				if native != nil {
 					want := Context{traceIDContextKey: traceID.String(), spanIDContextKey: spanID.String()}
@@ -146,15 +173,11 @@ func TestCaptureMergesScopeSnapshotAndEvent(t *testing.T) {
 						return TraceID{3}, SpanID{3}, SampledUndefined, true
 					})
 				}
-				require.NotNil(t, CaptureMessage(ctx, "scope trace"))
+				require.NotEmpty(t, CaptureMessage(ctx, "scope trace"))
 				require.Equal(t, custom, requireSingleEvent(t, transport).Contexts[traceContextKey])
 				explicit := Context{traceIDContextKey: TraceID{4}.String(), spanIDContextKey: SpanID{4}.String()}
-				for _, eventType := range []string{"", transactionType} {
-					require.NotNil(t, CaptureEvent(ctx, &Event{Type: eventType, Contexts: map[string]Context{traceContextKey: explicit}}))
-				}
-				for _, event := range transport.Events()[1:] {
-					require.Equal(t, explicit, event.Contexts[traceContextKey])
-				}
+				require.NotEmpty(t, CaptureEvent(ctx, &Event{Contexts: map[string]Context{traceContextKey: explicit}}))
+				require.Equal(t, explicit, transport.Events()[1].Contexts[traceContextKey])
 			})
 		}
 	})
@@ -163,12 +186,12 @@ func TestCaptureMergesScopeSnapshotAndEvent(t *testing.T) {
 func TestCaptureObservesCurrentScopeContents(t *testing.T) {
 	global := cleanGlobalScope(t)
 	global.SetTag("tag", "global")
-	global.AddBreadcrumb(&Breadcrumb{Message: "global"}, defaultMaxBreadcrumbs)
+	AddBreadcrumb(ContextWithScope(context.Background(), global), &Breadcrumb{Message: "global"})
 
 	populated := func() *Scope {
 		scope := NewScope()
 		scope.SetTag("tag", "current")
-		scope.AddBreadcrumb(&Breadcrumb{Message: "current"}, defaultMaxBreadcrumbs)
+		AddBreadcrumb(ContextWithScope(context.Background(), scope), &Breadcrumb{Message: "current"})
 		return scope
 	}
 
@@ -197,7 +220,7 @@ func TestCaptureObservesCurrentScopeContents(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			client, transport := newCaptureTestClient(t, ClientOptions{MaxBreadcrumbs: defaultMaxBreadcrumbs})
 			ctx := ContextWithScope(ContextWithClient(context.Background(), client), test.scope())
-			require.NotNil(t, CaptureEvent(ctx, NewEvent()))
+			require.NotEmpty(t, CaptureEvent(ctx, NewEvent()))
 			captured := requireSingleEvent(t, transport)
 			require.Equal(t, "global", captured.Tags["tag"])
 			require.Len(t, captured.Breadcrumbs, 1)
@@ -208,11 +231,11 @@ func TestCaptureObservesCurrentScopeContents(t *testing.T) {
 
 func TestCaptureBreadcrumbOrderAndLimit(t *testing.T) {
 	global := cleanGlobalScope(t)
-	global.AddBreadcrumb(&Breadcrumb{Message: "global-1", Timestamp: testNow.Add(4 * time.Hour)}, defaultMaxBreadcrumbs)
-	global.AddBreadcrumb(&Breadcrumb{Message: "global-2", Timestamp: testNow.Add(3 * time.Hour)}, defaultMaxBreadcrumbs)
+	AddBreadcrumb(ContextWithScope(context.Background(), global), &Breadcrumb{Message: "global-1", Timestamp: testNow.Add(4 * time.Hour)})
+	AddBreadcrumb(ContextWithScope(context.Background(), global), &Breadcrumb{Message: "global-2", Timestamp: testNow.Add(3 * time.Hour)})
 
 	ctx, current := WithScope(context.Background())
-	current.AddBreadcrumb(&Breadcrumb{Message: "current", Timestamp: testNow.Add(2 * time.Hour)}, defaultMaxBreadcrumbs)
+	AddBreadcrumb(ContextWithScope(context.Background(), current), &Breadcrumb{Message: "current", Timestamp: testNow.Add(2 * time.Hour)})
 
 	for _, test := range []struct {
 		name  string
@@ -226,7 +249,7 @@ func TestCaptureBreadcrumbOrderAndLimit(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			event := &Event{Breadcrumbs: []*Breadcrumb{{Message: "event", Timestamp: testNow.Add(time.Hour)}}}
 			client, transport := newCaptureTestClient(t, ClientOptions{MaxBreadcrumbs: test.limit})
-			require.NotNil(t, CaptureEvent(ContextWithClient(ctx, client), event))
+			require.NotEmpty(t, CaptureEvent(ContextWithClient(ctx, client), event))
 			require.Equal(t, test.want, breadcrumbMessages(requireSingleEvent(t, transport).Breadcrumbs))
 		})
 	}
@@ -234,9 +257,6 @@ func TestCaptureBreadcrumbOrderAndLimit(t *testing.T) {
 
 func TestCaptureRunsProcessorsFromGenericToSpecific(t *testing.T) {
 	global := cleanGlobalScope(t)
-	previousProcessors := globalEventProcessors
-	globalEventProcessors = nil
-	t.Cleanup(func() { globalEventProcessors = previousProcessors })
 	var order []string
 	processor := func(name string, want Level) EventProcessor {
 		return func(event *Event, _ *EventHint) *Event {
@@ -261,10 +281,9 @@ func TestCaptureRunsProcessorsFromGenericToSpecific(t *testing.T) {
 		BeforeSend:     processor("before send", LevelFatal),
 	})
 	client.AddEventProcessor(processor("client", LevelFatal))
-	AddGlobalEventProcessor(processor("global processor", LevelFatal))
 
-	require.NotNil(t, CaptureEvent(ContextWithClient(ctx, client), NewEvent(), WithLevel(LevelDebug)))
-	require.Equal(t, []string{"global scope", "current scope", "client", "global processor", "before send"}, order)
+	require.NotEmpty(t, CaptureEvent(ContextWithClient(ctx, client), NewEvent(), WithLevel(LevelDebug)))
+	require.Equal(t, []string{"global scope", "current scope", "client", "before send"}, order)
 	require.Equal(t, LevelFatal, requireSingleEvent(t, transport).Level)
 	require.Equal(t, Context{"value": "scope"}, data)
 }

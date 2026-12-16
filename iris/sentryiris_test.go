@@ -1,10 +1,10 @@
 package sentryiris_test
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,7 +31,7 @@ func TestIntegration(t *testing.T) {
 		Handler     iris.Handler
 
 		WantEvent       *sentry.Event
-		WantTransaction *sentry.Event
+		WantTransaction *sentry.Transaction
 	}{
 		{
 			RequestPath: "/panic/1",
@@ -41,10 +41,8 @@ func TestIntegration(t *testing.T) {
 			Handler: func(_ iris.Context) {
 				panic("test")
 			},
-			WantTransaction: &sentry.Event{
-				Level:       sentry.LevelInfo,
-				Type:        "transaction",
-				Transaction: "GET /panic/{id}",
+			WantTransaction: &sentry.Transaction{
+				Name: "GET /panic/{id}",
 				Request: &sentry.Request{
 					URL:    "/panic/1",
 					Method: "GET",
@@ -54,15 +52,13 @@ func TestIntegration(t *testing.T) {
 					},
 				},
 				TransactionInfo: &sentry.TransactionInfo{Source: "route"},
-				Contexts: map[string]sentry.Context{
-					"trace": sentry.TraceContext{
-						Data: map[string]any{
-							"http.request.method":       http.MethodGet,
-							"http.response.status_code": http.StatusOK,
-						},
-						Op:     "http.server",
-						Status: sentry.SpanStatusOK,
-					}.Map(),
+				Trace: sentry.TraceContext{
+					Data: map[string]any{
+						"http.request.method":       http.MethodGet,
+						"http.response.status_code": http.StatusOK,
+					},
+					Op:     "http.server",
+					Status: sentry.SpanStatusOK,
 				},
 			},
 			WantEvent: &sentry.Event{
@@ -85,7 +81,7 @@ func TestIntegration(t *testing.T) {
 		// 	Method:      "GET",
 		// 	WantStatus:  404,
 		// 	Handler:     nil,
-		// 	WantTransaction: &sentry.Event{
+		// 	WantTransaction: &sentry.Transaction{
 		// 		Level:       sentry.LevelInfo,
 		// 		Type:        "transaction",
 		// 		Transaction: "GET /404/1",
@@ -118,10 +114,8 @@ func TestIntegration(t *testing.T) {
 				ctx.StatusCode(http.StatusOK)
 				_ = ctx.JSON(map[string]any{"status": "ok"})
 			},
-			WantTransaction: &sentry.Event{
-				Level:       sentry.LevelInfo,
-				Type:        "transaction",
-				Transaction: "POST /post",
+			WantTransaction: &sentry.Transaction{
+				Name: "POST /post",
 				Request: &sentry.Request{
 					URL:    "/post",
 					Method: "POST",
@@ -134,15 +128,13 @@ func TestIntegration(t *testing.T) {
 					},
 				},
 				TransactionInfo: &sentry.TransactionInfo{Source: "route"},
-				Contexts: map[string]sentry.Context{
-					"trace": sentry.TraceContext{
-						Data: map[string]any{
-							"http.request.method":       http.MethodPost,
-							"http.response.status_code": http.StatusOK,
-						},
-						Op:     "http.server",
-						Status: sentry.SpanStatusOK,
-					}.Map(),
+				Trace: sentry.TraceContext{
+					Data: map[string]any{
+						"http.request.method":       http.MethodPost,
+						"http.response.status_code": http.StatusOK,
+					},
+					Op:     "http.server",
+					Status: sentry.SpanStatusOK,
 				},
 			},
 			WantEvent: &sentry.Event{
@@ -171,10 +163,8 @@ func TestIntegration(t *testing.T) {
 				ctx.StatusCode(http.StatusOK)
 				_ = ctx.JSON(map[string]any{"status": "get"})
 			},
-			WantTransaction: &sentry.Event{
-				Level:       sentry.LevelInfo,
-				Type:        "transaction",
-				Transaction: "GET /get",
+			WantTransaction: &sentry.Transaction{
+				Name: "GET /get",
 				Request: &sentry.Request{
 					URL:    "/get",
 					Method: "GET",
@@ -184,15 +174,13 @@ func TestIntegration(t *testing.T) {
 					},
 				},
 				TransactionInfo: &sentry.TransactionInfo{Source: "route"},
-				Contexts: map[string]sentry.Context{
-					"trace": sentry.TraceContext{
-						Data: map[string]any{
-							"http.request.method":       http.MethodGet,
-							"http.response.status_code": http.StatusOK,
-						},
-						Op:     "http.server",
-						Status: sentry.SpanStatusOK,
-					}.Map(),
+				Trace: sentry.TraceContext{
+					Data: map[string]any{
+						"http.request.method":       http.MethodGet,
+						"http.response.status_code": http.StatusOK,
+					},
+					Op:     "http.server",
+					Status: sentry.SpanStatusOK,
 				},
 			},
 			WantEvent: &sentry.Event{
@@ -221,10 +209,8 @@ func TestIntegration(t *testing.T) {
 				}
 				sentry.CaptureMessage(ctx.Request().Context(), fmt.Sprintf("post: %d KB", len(body)/1024))
 			},
-			WantTransaction: &sentry.Event{
-				Level:       sentry.LevelInfo,
-				Type:        "transaction",
-				Transaction: "POST /post/large",
+			WantTransaction: &sentry.Transaction{
+				Name: "POST /post/large",
 				Request: &sentry.Request{
 					URL:    "/post/large",
 					Method: "POST",
@@ -235,15 +221,13 @@ func TestIntegration(t *testing.T) {
 					},
 				},
 				TransactionInfo: &sentry.TransactionInfo{Source: "route"},
-				Contexts: map[string]sentry.Context{
-					"trace": sentry.TraceContext{
-						Data: map[string]any{
-							"http.request.method":       http.MethodPost,
-							"http.response.status_code": http.StatusOK,
-						},
-						Op:     "http.server",
-						Status: sentry.SpanStatusOK,
-					}.Map(),
+				Trace: sentry.TraceContext{
+					Data: map[string]any{
+						"http.request.method":       http.MethodPost,
+						"http.response.status_code": http.StatusOK,
+					},
+					Op:     "http.server",
+					Status: sentry.SpanStatusOK,
 				},
 			},
 			WantEvent: &sentry.Event{
@@ -271,10 +255,8 @@ func TestIntegration(t *testing.T) {
 			Handler: func(ctx iris.Context) {
 				sentry.CaptureMessage(ctx.Request().Context(), "body ignored")
 			},
-			WantTransaction: &sentry.Event{
-				Level:       sentry.LevelInfo,
-				Type:        "transaction",
-				Transaction: "POST /post/body-ignored",
+			WantTransaction: &sentry.Transaction{
+				Name: "POST /post/body-ignored",
 				Request: &sentry.Request{
 					URL:    "/post/body-ignored",
 					Method: "POST",
@@ -287,15 +269,13 @@ func TestIntegration(t *testing.T) {
 					},
 				},
 				TransactionInfo: &sentry.TransactionInfo{Source: "route"},
-				Contexts: map[string]sentry.Context{
-					"trace": sentry.TraceContext{
-						Data: map[string]any{
-							"http.request.method":       http.MethodPost,
-							"http.response.status_code": http.StatusOK,
-						},
-						Op:     "http.server",
-						Status: sentry.SpanStatusOK,
-					}.Map(),
+				Trace: sentry.TraceContext{
+					Data: map[string]any{
+						"http.request.method":       http.MethodPost,
+						"http.response.status_code": http.StatusOK,
+					},
+					Op:     "http.server",
+					Status: sentry.SpanStatusOK,
 				},
 			},
 			WantEvent: &sentry.Event{
@@ -323,10 +303,8 @@ func TestIntegration(t *testing.T) {
 				ctx.StatusCode(http.StatusBadRequest)
 				_ = ctx.JSON(map[string]any{"status": "bad_request"})
 			},
-			WantTransaction: &sentry.Event{
-				Level:       sentry.LevelInfo,
-				Type:        "transaction",
-				Transaction: "GET /badreq",
+			WantTransaction: &sentry.Transaction{
+				Name: "GET /badreq",
 				Request: &sentry.Request{
 					URL:    "/badreq",
 					Method: "GET",
@@ -336,15 +314,13 @@ func TestIntegration(t *testing.T) {
 					},
 				},
 				TransactionInfo: &sentry.TransactionInfo{Source: "route"},
-				Contexts: map[string]sentry.Context{
-					"trace": sentry.TraceContext{
-						Data: map[string]any{
-							"http.request.method":       http.MethodGet,
-							"http.response.status_code": http.StatusBadRequest,
-						},
-						Op:     "http.server",
-						Status: sentry.SpanStatusInvalidArgument,
-					}.Map(),
+				Trace: sentry.TraceContext{
+					Data: map[string]any{
+						"http.request.method":       http.MethodGet,
+						"http.response.status_code": http.StatusBadRequest,
+					},
+					Op:     "http.server",
+					Status: sentry.SpanStatusInvalidArgument,
 				},
 			},
 			WantEvent: nil,
@@ -352,16 +328,15 @@ func TestIntegration(t *testing.T) {
 	}
 
 	eventsCh := make(chan *sentry.Event, len(tests))
-	transactionsCh := make(chan *sentry.Event, len(tests))
+	transactionsCh := make(chan *sentry.Transaction, len(tests))
 	err := sentry.Init(sentry.ClientOptions{
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
+		TracesSampleRate: new(1.0),
 		DataCollection:   &sentry.DataCollection{},
 		BeforeSend: func(event *sentry.Event, _ *sentry.EventHint) *sentry.Event {
 			eventsCh <- event
 			return event
 		},
-		BeforeSendTransaction: func(tx *sentry.Event, _ *sentry.EventHint) *sentry.Event {
+		BeforeSendTransaction: func(tx *sentry.Transaction, _ *sentry.EventHint) *sentry.Transaction {
 			transactionsCh <- tx
 			return tx
 		},
@@ -385,7 +360,7 @@ func TestIntegration(t *testing.T) {
 	srv := httptest.New(t, router, httptest.URL("http://example.com"))
 
 	var want []*sentry.Event
-	var wanttrans []*sentry.Event
+	var wanttrans []*sentry.Transaction
 	var wantCodes []sentry.SpanStatus
 	for _, tt := range tests {
 		if tt.WantEvent != nil && tt.WantEvent.Request != nil {
@@ -420,7 +395,7 @@ func TestIntegration(t *testing.T) {
 		res.Status(tt.WantStatus)
 	}
 
-	if ok := sentry.Flush(testutils.FlushTimeout()); !ok {
+	if ok := testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout()); !ok {
 		t.Fatal("sentry.Flush timed out")
 	}
 	close(eventsCh)
@@ -434,9 +409,6 @@ func TestIntegration(t *testing.T) {
 			"Contexts", "EventID", "Platform", "Modules",
 			"Release", "Sdk", "ServerName", "Tags", "Timestamp",
 			"sdkMetaData",
-			"serializedTags",
-			"serializedContexts", "serializedBreadcrumbs",
-			"serializedException", "serializedUser", "serializationSafe",
 		),
 		cmpopts.IgnoreFields(
 			sentry.Request{},
@@ -448,31 +420,28 @@ func TestIntegration(t *testing.T) {
 	}
 
 	close(transactionsCh)
-	var gott []*sentry.Event
+	var gott []*sentry.Transaction
 	var statusCodes []sentry.SpanStatus
 	for e := range transactionsCh {
 		gott = append(gott, e)
-		statusCodes = append(statusCodes, e.Contexts["trace"]["status"].(sentry.SpanStatus))
+		statusCodes = append(statusCodes, e.Trace.Status)
 	}
 
 	optstrans := cmp.Options{
 		cmpopts.IgnoreFields(
-			sentry.Event{},
-			"EventID", "Platform", "Modules",
-			"Release", "Sdk", "ServerName", "Timestamp",
-			"sdkMetaData", "StartTime", "Spans",
-			"serializedTags",
-			"serializedContexts", "serializedBreadcrumbs",
-			"serializedException", "serializedUser", "serializationSafe",
+			sentry.Transaction{},
+			"Contexts", "EventID", "Platform",
+			"Release", "Sdk", "ServerName",
+			"StartTime", "EndTime", "Spans",
+		),
+		cmpopts.IgnoreFields(
+			sentry.TraceContext{},
+			"TraceID", "SpanID", "Origin",
 		),
 		cmpopts.IgnoreFields(
 			sentry.Request{},
 			"Env",
 		),
-		cmpopts.IgnoreMapEntries(func(k string, _ any) bool {
-			ignoredCtxEntries := []string{"span_id", "trace_id", "device", "os", "runtime"}
-			return slices.Contains(ignoredCtxEntries, k)
-		}),
 	}
 	if diff := cmp.Diff(wanttrans, gott, optstrans); diff != "" {
 		t.Fatalf("Transaction mismatch (-want +got):\n%s", diff)
@@ -485,8 +454,7 @@ func TestIntegration(t *testing.T) {
 
 func TestRequestContextState(t *testing.T) {
 	err := sentry.Init(sentry.ClientOptions{
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
+		TracesSampleRate: new(1.0),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -516,7 +484,7 @@ func TestRequestContextState(t *testing.T) {
 
 	res.Status(http.StatusOK)
 
-	if ok := sentry.Flush(testutils.FlushTimeout()); !ok {
+	if ok := testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout()); !ok {
 		t.Fatal("sentry.Flush timed out")
 	}
 }

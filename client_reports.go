@@ -7,24 +7,23 @@ import (
 )
 
 // DiscardCounts returns client report counts for a dropped event.
-func (e *Event) DiscardCounts() telemetry.DiscardCounts {
-	var counts telemetry.DiscardCounts
-	switch e.Type {
-	case transactionType:
-		counts = transactionDiscardCounts(uint64(len(e.Spans)))
-	case checkInType:
-		counts[ratelimit.CountMonitor] = 1
-	case logEvent.Type:
-		counts[ratelimit.CountLog] = 1
-	case traceMetricEvent.Type:
-		counts[ratelimit.CountTraceMetric] = 1
-	default:
-		counts[ratelimit.CountError] = 1
-	}
-	for _, attachment := range e.Attachments {
-		counts[ratelimit.CountAttachment] += uint64(len(attachment.Payload))
+func (e eventItem) DiscardCounts() telemetry.DiscardCounts { return e.discardCounts() }
+
+func (e *Event) discardCounts() telemetry.DiscardCounts {
+	counts := telemetry.DiscardCounts{ratelimit.CountError: 1}
+	for _, attachments := range [][]*Attachment{e.sdkMetaData.scopeAttachments, e.Attachments} {
+		for _, attachment := range attachments {
+			counts[ratelimit.CountAttachment] += uint64(len(attachment.Payload))
+		}
 	}
 	return counts
+}
+
+// DiscardCounts returns client report counts for a dropped transaction.
+func (t *transactionItem) DiscardCounts() telemetry.DiscardCounts { return t.discardCounts() }
+
+func (t *Transaction) discardCounts() telemetry.DiscardCounts {
+	return transactionDiscardCounts(uint64(len(t.Spans)))
 }
 
 // transactionDiscardCounts returns client report counts for a dropped transaction with the given child spans.
@@ -32,13 +31,22 @@ func transactionDiscardCounts(spans uint64) telemetry.DiscardCounts {
 	return telemetry.DiscardCounts{ratelimit.CountTransaction: 1, ratelimit.CountSpan: spans + 1}
 }
 
+// DiscardCounts returns client report counts for a dropped check-in.
+func (c *checkInItem) DiscardCounts() telemetry.DiscardCounts {
+	return telemetry.DiscardCounts{ratelimit.CountMonitor: 1}
+}
+
 // DiscardCounts returns client report counts for a dropped log.
-func (l *Log) DiscardCounts() telemetry.DiscardCounts {
+func (l logItem) DiscardCounts() telemetry.DiscardCounts { return l.discardCounts() }
+
+func (l *Log) discardCounts() telemetry.DiscardCounts {
 	return telemetry.DiscardCounts{ratelimit.CountLog: 1, ratelimit.CountLogByte: byteSize(len(l.Body), l.Attributes)}
 }
 
 // DiscardCounts returns client report counts for a dropped metric.
-func (m *Metric) DiscardCounts() telemetry.DiscardCounts {
+func (m metricItem) DiscardCounts() telemetry.DiscardCounts { return m.discardCounts() }
+
+func (m *Metric) discardCounts() telemetry.DiscardCounts {
 	return telemetry.DiscardCounts{
 		ratelimit.CountTraceMetric:     1,
 		ratelimit.CountTraceMetricByte: byteSize(len(m.Name)+valueSize(m.Value.value), m.Attributes),

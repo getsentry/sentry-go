@@ -1,6 +1,7 @@
 package sentry
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -17,32 +18,22 @@ import (
 // Modules Integration
 // ================================
 
-type modulesIntegration struct {
-	once    sync.Once
-	modules map[string]string
-}
+type modulesIntegration struct{}
 
 func (mi *modulesIntegration) Name() string {
 	return "Modules"
 }
 
 func (mi *modulesIntegration) SetupOnce(client *Client) {
-	client.AddEventProcessor(mi.processor)
-}
-
-func (mi *modulesIntegration) processor(event *Event, _ *EventHint) *Event {
-	if len(event.Modules) == 0 {
-		mi.once.Do(func() {
-			info, ok := debug.ReadBuildInfo()
-			if !ok {
-				debuglog.Print("The Modules integration is not available in binaries built without module support.")
-				return
-			}
-			mi.modules = extractModules(info)
-		})
-	}
-	event.Modules = mi.modules
-	return event
+	client.modules = sync.OnceValue(func() []byte {
+		info, ok := debug.ReadBuildInfo()
+		if !ok {
+			debuglog.Print("The Modules integration is not available in binaries built without module support.")
+			return nil
+		}
+		encoded, _ := json.Marshal(extractModules(info))
+		return encoded
+	})
 }
 
 func extractModules(info *debug.BuildInfo) map[string]string {
@@ -70,25 +61,33 @@ func (ei *environmentIntegration) Name() string {
 }
 
 func (ei *environmentIntegration) SetupOnce(client *Client) {
-	client.AddEventProcessor(ei.processor)
+	client.AddEventProcessor(func(event *Event, _ *EventHint) *Event {
+		event.Contexts = withEnvironment(event.Contexts)
+		return event
+	})
+	client.transactionProcessors = append(client.transactionProcessors, func(tx *Transaction) *Transaction {
+		tx.Contexts = withEnvironment(tx.Contexts)
+		return tx
+	})
 }
 
-func (ei *environmentIntegration) processor(event *Event, _ *EventHint) *Event {
+// withEnvironment adds the device, os and runtime contexts to contexts.
+func withEnvironment(contexts map[string]Context) map[string]Context {
 	// Initialize maps as necessary.
 	contextNames := []string{"device", "os", "runtime"}
-	if event.Contexts == nil {
-		event.Contexts = make(map[string]Context, len(contextNames))
+	if contexts == nil {
+		contexts = make(map[string]Context, len(contextNames))
 	}
 	for _, name := range contextNames {
-		if event.Contexts[name] == nil {
-			event.Contexts[name] = make(Context)
+		if contexts[name] == nil {
+			contexts[name] = make(Context)
 		}
 	}
 
 	// Set contextual information preserving existing data. For each context, if
 	// the existing value is not of type map[string]interface{}, then no
 	// additional information is added.
-	if deviceContext, ok := event.Contexts["device"]; ok {
+	if deviceContext, ok := contexts["device"]; ok {
 		if _, ok := deviceContext["arch"]; !ok {
 			deviceContext["arch"] = runtime.GOARCH
 		}
@@ -96,12 +95,12 @@ func (ei *environmentIntegration) processor(event *Event, _ *EventHint) *Event {
 			deviceContext["num_cpu"] = runtime.NumCPU()
 		}
 	}
-	if osContext, ok := event.Contexts["os"]; ok {
+	if osContext, ok := contexts["os"]; ok {
 		if _, ok := osContext["name"]; !ok {
 			osContext["name"] = runtime.GOOS
 		}
 	}
-	if runtimeContext, ok := event.Contexts["runtime"]; ok {
+	if runtimeContext, ok := contexts["runtime"]; ok {
 		if _, ok := runtimeContext["name"]; !ok {
 			runtimeContext["name"] = "go"
 		}
@@ -118,7 +117,7 @@ func (ei *environmentIntegration) processor(event *Event, _ *EventHint) *Event {
 			runtimeContext["go_numcgocalls"] = runtime.NumCgoCall()
 		}
 	}
-	return event
+	return contexts
 }
 
 // ================================
@@ -195,13 +194,13 @@ func (iei *ignoreTransactionsIntegration) Name() string {
 
 func (iei *ignoreTransactionsIntegration) SetupOnce(client *Client) {
 	iei.ignoreTransactions = transformStringsIntoRegexps(client.options.IgnoreTransactions)
-	client.AddEventProcessor(iei.processor)
+	client.transactionProcessors = append(client.transactionProcessors, iei.processor)
 }
 
-func (iei *ignoreTransactionsIntegration) processor(event *Event, _ *EventHint) *Event {
-	suspect := event.Transaction
+func (iei *ignoreTransactionsIntegration) processor(tx *Transaction) *Transaction {
+	suspect := tx.Name
 	if suspect == "" {
-		return event
+		return tx
 	}
 
 	for _, pattern := range iei.ignoreTransactions {
@@ -212,7 +211,7 @@ func (iei *ignoreTransactionsIntegration) processor(event *Event, _ *EventHint) 
 		}
 	}
 
-	return event
+	return tx
 }
 
 // ================================
@@ -237,6 +236,10 @@ func (ti *globalTagsIntegration) SetupOnce(client *Client) {
 	ti.envTags = loadEnvTags()
 
 	client.AddEventProcessor(ti.processor)
+	client.transactionProcessors = append(client.transactionProcessors, func(tx *Transaction) *Transaction {
+		tx.Tags = ti.processor(&Event{Tags: tx.Tags}, nil).Tags
+		return tx
+	})
 }
 
 func (ti *globalTagsIntegration) processor(event *Event, _ *EventHint) *Event {

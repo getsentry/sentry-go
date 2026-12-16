@@ -63,7 +63,7 @@ func TestBucketedBufferPollIfReady_BatchSize(t *testing.T) {
 	for i := 1; i <= 3; i++ {
 		b.Offer(tbItem{id: i, trace: "t"})
 	}
-	items := b.PollIfReady()
+	items := b.PollIfReady(false)
 	if len(items) != 3 {
 		t.Fatalf("expected 3 items, got %d", len(items))
 	}
@@ -76,7 +76,7 @@ func TestBucketedBufferPollIfReady_Timeout(t *testing.T) {
 	b := NewBucketedBuffer[tbItem](ratelimit.CategoryLog, 10, OverflowPolicyDropOldest, 100, 1*time.Millisecond, nil)
 	b.Offer(tbItem{id: 1, trace: "t"})
 	time.Sleep(3 * time.Millisecond)
-	items := b.PollIfReady()
+	items := b.PollIfReady(false)
 	if len(items) != 1 {
 		t.Fatalf("expected 1 item due to timeout, got %d", len(items))
 	}
@@ -125,20 +125,6 @@ func TestBucketedBufferPollBatchAcrossBuckets(t *testing.T) {
 	batch := b.PollBatch(3)
 	if len(batch) != 3 {
 		t.Fatalf("want 3 got %d", len(batch))
-	}
-}
-
-func TestBucketedBufferDrain(t *testing.T) {
-	b := NewBucketedBuffer[tbItem](ratelimit.CategoryError, 10, OverflowPolicyDropOldest, 1, 0, nil)
-	for i := 1; i <= 5; i++ {
-		b.Offer(tbItem{id: i, trace: "t"})
-	}
-	items := b.Drain()
-	if len(items) != 5 {
-		t.Fatalf("want 5 got %d", len(items))
-	}
-	if !b.IsEmpty() || b.Size() != 0 {
-		t.Fatalf("buffer not reset after drain, size=%d", b.Size())
 	}
 }
 

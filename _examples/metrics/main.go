@@ -17,8 +17,7 @@ func main() {
 	err := sentry.Init(sentry.ClientOptions{
 		Dsn:              "",
 		Debug:            true,
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
+		TracesSampleRate: new(1.0),
 		BeforeSendMetric: func(metric *sentry.Metric) *sentry.Metric {
 			// Filter metrics based on metric type and value
 			switch metric.Type {
@@ -45,7 +44,11 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	defer sentry.Flush(2 * time.Second)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		sentry.Flush(ctx)
+	}()
 
 	meter = sentry.NewMeter(context.Background())
 	// Attaching permanent attributes on the meter

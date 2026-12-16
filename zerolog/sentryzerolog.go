@@ -9,6 +9,7 @@ import (
 
 	"github.com/buger/jsonparser"
 	sentry "github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/internal/util"
 	"github.com/rs/zerolog"
 )
 
@@ -40,12 +41,8 @@ var (
 // the expected datatype, it will be converted from a generic field, into Sentry
 // metadata.
 const (
-	// FieldRequest holds an *http.Request.
-	FieldRequest = "request"
 	// FieldUser holds a User or *User value.
 	FieldUser = "user"
-	// FieldTransaction holds a transaction ID as a string.
-	FieldTransaction = "transaction"
 	// FieldFingerprint holds a string slice ([]string), used to dictate the
 	// grouping of this event.
 	FieldFingerprint = "fingerprint"
@@ -178,7 +175,7 @@ func (w *Writer) Write(data []byte) (int, error) {
 	sentry.CaptureEvent(w.ctx, event)
 	// should flush before os.Exit
 	if event.Level == sentry.LevelFatal {
-		sentry.ClientFromContext(w.ctx).Flush(w.flushTimeout)
+		util.FlushWithTimeout(sentry.ClientFromContext(w.ctx), w.flushTimeout)
 	}
 
 	return n, nil
@@ -206,7 +203,7 @@ func (w *Writer) WriteLevel(level zerolog.Level, p []byte) (int, error) {
 	sentry.CaptureEvent(w.ctx, event)
 	// should flush before os.Exit
 	if event.Level == sentry.LevelFatal {
-		sentry.ClientFromContext(w.ctx).Flush(w.flushTimeout)
+		util.FlushWithTimeout(sentry.ClientFromContext(w.ctx), w.flushTimeout)
 	}
 
 	return n, nil
@@ -215,7 +212,7 @@ func (w *Writer) WriteLevel(level zerolog.Level, p []byte) (int, error) {
 // Close forces client to flush all pending events.
 // Can be useful before application exits.
 func (w *Writer) Close() error {
-	if ok := sentry.ClientFromContext(w.ctx).Flush(w.flushTimeout); !ok {
+	if ok := util.FlushWithTimeout(sentry.ClientFromContext(w.ctx), w.flushTimeout); !ok {
 		return ErrFlushTimeout
 	}
 	return nil
@@ -254,8 +251,6 @@ func parseLogEvent(data []byte) (*sentry.Event, bool) {
 			} else {
 				event.User = user
 			}
-		case FieldTransaction:
-			event.Transaction = stringValue(value, dataType)
 		case FieldFingerprint:
 			var fp []string
 			err := json.Unmarshal(value, &fp)

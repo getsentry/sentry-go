@@ -2,6 +2,7 @@ package sentry
 
 import (
 	"context"
+	"maps"
 	"strings"
 	"testing"
 
@@ -83,13 +84,12 @@ func TestDynamicSamplingContextFromTransaction(t *testing.T) {
 		{
 			input: func() *Span {
 				ctx := NewTestContext(ClientOptions{
-					EnableTracing:    true,
-					TracesSampleRate: 1.0,
+					TracesSampleRate: new(1.0),
 					Dsn:              "http://public@example.com/sentry/1",
 					Release:          "1.0.0",
 					Environment:      "test",
 				})
-				txn := StartTransaction(ctx, "name", WithTransactionSource(SourceCustom))
+				_, txn := StartSpan(ctx, "name", WithTransactionSource(SourceCustom))
 				txn.TraceID = TraceIDFromHex("d49d9bf66f13450b81f65bc51cf49c03")
 				return txn
 			}(),
@@ -97,6 +97,7 @@ func TestDynamicSamplingContextFromTransaction(t *testing.T) {
 				Frozen: true,
 				Entries: map[string]string{
 					"sample_rate": "1",
+					"sample_rand": "0.299075",
 					"trace_id":    "d49d9bf66f13450b81f65bc51cf49c03",
 					"public_key":  "public",
 					"release":     "1.0.0",
@@ -110,12 +111,11 @@ func TestDynamicSamplingContextFromTransaction(t *testing.T) {
 		{
 			input: func() *Span {
 				ctx := NewTestContext(ClientOptions{
-					EnableTracing:    true,
-					TracesSampleRate: 0.0,
+					TracesSampleRate: new(0.0),
 					Dsn:              "http://public@example.com/sentry/1",
 					Release:          "1.0.0",
 				})
-				txn := StartTransaction(ctx, "name", WithTransactionSource(SourceURL))
+				_, txn := StartSpan(ctx, "name", WithTransactionSource(SourceURL))
 				txn.TraceID = TraceIDFromHex("d49d9bf66f13450b81f65bc51cf49c03")
 				return txn
 			}(),
@@ -126,6 +126,7 @@ func TestDynamicSamplingContextFromTransaction(t *testing.T) {
 					"public_key":  "public",
 					"release":     "1.0.0",
 					"sample_rate": "0",
+					"sample_rand": "0.299075",
 					"sampled":     "false",
 				},
 			},
@@ -134,7 +135,7 @@ func TestDynamicSamplingContextFromTransaction(t *testing.T) {
 		{
 			input: func() *Span {
 				ctx := context.Background()
-				tx := StartTransaction(ctx, "op")
+				_, tx := StartSpan(ctx, "op")
 				return tx
 			}(),
 			want: DynamicSamplingContext{
@@ -145,7 +146,7 @@ func TestDynamicSamplingContextFromTransaction(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		got := DynamicSamplingContextFromTransaction(tc.input)
+		got := tc.input.dynamicSamplingContextForPropagation()
 		assertEqual(t, got, tc.want)
 	}
 }
@@ -184,37 +185,15 @@ func TestDynamicSamplingContextFromScope(t *testing.T) {
 					"public_key":  "public",
 					"release":     "1.0.0",
 					"environment": "production",
+					"sample_rand": "0.299075",
 				},
 				Frozen: true,
 			},
 		},
-		"enabled static rate": {options: &ClientOptions{EnableTracing: true, TracesSampleRate: 0.25}, wantRate: "0.25"},
-		"tracing disabled":    {options: &ClientOptions{TracesSampleRate: 0.25}},
-		"custom sampler":      {options: &ClientOptions{EnableTracing: true, TracesSampleRate: 0.25, TracesSampler: func(SamplingContext) float64 { t.Error("scope-only DSC called a sampler"); return 1 }}},
-		"invalid static rate": {options: &ClientOptions{EnableTracing: true, TracesSampleRate: -1}},
-		"Nil client": {
-			scope: &Scope{
-				scopeData: scopeData{
-					propagationContext: PropagationContext{
-						TraceID: TraceIDFromHex("d49d9bf66f13450b81f65bc51cf49c03"),
-						SpanID:  SpanIDFromHex("a9f442f9330b4e09"),
-					},
-				},
-			},
-			client: nil,
-			expected: DynamicSamplingContext{
-				Entries: map[string]string{},
-				Frozen:  false,
-			},
-		},
-		"Nil scope": {
-			scope:  nil,
-			client: &Client{},
-			expected: DynamicSamplingContext{
-				Entries: map[string]string{},
-				Frozen:  false,
-			},
-		},
+		"enabled static rate": {options: &ClientOptions{TracesSampleRate: new(1.0)}, wantRate: "1"},
+		"tracing disabled":    {options: &ClientOptions{}},
+		"custom sampler":      {options: &ClientOptions{TracesSampleRate: new(0.25), TracesSampler: func(SamplingContext) float64 { t.Error("scope-only DSC called a sampler"); return 1 }}},
+		"invalid static rate": {options: &ClientOptions{TracesSampleRate: new(-1.0)}},
 	}
 
 	for name, tt := range tests {
@@ -223,12 +202,12 @@ func TestDynamicSamplingContextFromScope(t *testing.T) {
 				tt.scope = tests["Valid input"].scope.Clone()
 				tt.scope.SetPropagationContext(PropagationContext{TraceID: TraceID{1}, SpanID: SpanID{1}})
 				tt.client = &Client{options: *tt.options}
-				tt.expected = DynamicSamplingContext{Frozen: true, Entries: map[string]string{traceIDContextKey: (TraceID{1}).String()}}
+				tt.expected = DynamicSamplingContext{Frozen: true, Entries: map[string]string{traceIDContextKey: (TraceID{1}).String(), sampleRandKey: "0.000000"}}
 				if tt.wantRate != "" {
 					tt.expected.Entries["sample_rate"] = tt.wantRate
 				}
 			}
-			result := DynamicSamplingContextFromScope(tt.scope, tt.client)
+			result := tt.scope.propagationContextForPropagation(tt.client).DynamicSamplingContext
 			if tt.options != nil {
 				require.Equal(t, SampledUndefined, tt.scope.propagationContextSnapshot().Sampled)
 			}
@@ -238,12 +217,12 @@ func TestDynamicSamplingContextFromScope(t *testing.T) {
 	t.Run("first export freezes DSC across clients and clones", func(t *testing.T) {
 		for _, boundary := range []string{"baggage", "event"} {
 			t.Run(boundary, func(t *testing.T) {
-				creator, _ := newCaptureTestClient(t, ClientOptions{EnableTracing: true, Release: "creator"})
+				creator, _ := newCaptureTestClient(t, ClientOptions{Release: "creator"})
 				ctx, scope := WithScope(ContextWithClient(context.Background(), creator))
 				if boundary == "baggage" {
 					_ = GetBaggage(ctx)
 				} else {
-					require.NotNil(t, CaptureMessage(ctx, "first"))
+					require.NotEmpty(t, CaptureMessage(ctx, "first"))
 				}
 				want := scope.propagationContextSnapshot().DynamicSamplingContext
 				require.True(t, want.IsFrozen())
@@ -253,7 +232,7 @@ func TestDynamicSamplingContextFromScope(t *testing.T) {
 				for _, selected := range []*Scope{scope, scope.Clone()} {
 					captureCtx := ContextWithClient(ContextWithScope(context.Background(), selected), replacement)
 					assertBaggageStringsEqual(t, want.String(), GetBaggage(captureCtx))
-					require.NotNil(t, CaptureMessage(captureCtx, "later"))
+					require.NotEmpty(t, CaptureMessage(captureCtx, "later"))
 				}
 				require.Len(t, transport.Events(), 2)
 				for _, event := range transport.Events() {
@@ -265,48 +244,35 @@ func TestDynamicSamplingContextFromScope(t *testing.T) {
 
 	t.Run("frozen foreign DSC is rejected and copied", func(t *testing.T) {
 		for _, test := range []struct {
-			name             string
-			native, matching bool
+			name     string
+			matching bool
 		}{
 			{name: "scope foreign"},
 			{name: "scope matching", matching: true},
-			{name: "transaction foreign", native: true},
-			{name: "transaction matching", native: true, matching: true},
 		} {
 			t.Run(test.name, func(t *testing.T) {
-				client, transport := newCaptureTestClient(t, ClientOptions{EnableTracing: true, TracesSampleRate: 1})
+				client, transport := newCaptureTestClient(t, ClientOptions{TracesSampleRate: new(1.0)})
 				ctx, scope := WithScope(ContextWithClient(context.Background(), client))
 				propagation := scope.propagationContextSnapshot()
 				traceID := propagation.TraceID
-				var root *Span
-				if test.native {
-					root = StartTransaction(ctx, "frozen")
-					ctx, traceID = root.Context(), root.TraceID
-				}
 				if !test.matching {
 					traceID = TraceID{9}
 				}
 				trace := strings.ToUpper(traceID.String())
 				dsc := DynamicSamplingContext{Frozen: true, Entries: map[string]string{traceIDContextKey: trace, "release": "upstream"}}
-				if root == nil {
-					propagation.DynamicSamplingContext = dsc
-					scope.SetPropagationContext(propagation)
-				} else {
-					root.SetDynamicSamplingContext(dsc)
-				}
+				propagation.DynamicSamplingContext = dsc
+				scope.SetPropagationContext(propagation)
 				dsc.Entries["release"] = "caller mutation"
 				want := DynamicSamplingContext{Frozen: true}
 				if test.matching {
 					want.Entries = map[string]string{traceIDContextKey: trace, "release": "upstream"}
 				}
 				assertBaggageStringsEqual(t, GetBaggage(ctx), want.String())
-				require.NotNil(t, CaptureMessage(ctx, "frozen"))
-				if root != nil {
-					root.SetDynamicSamplingContext(DynamicSamplingContext{Entries: map[string]string{"release": "late"}})
-					root.Finish()
-				}
-				for _, event := range transport.Events() {
-					require.Equal(t, want.Entries, event.sdkMetaData.dsc.Entries)
+				require.NotEmpty(t, CaptureMessage(ctx, "frozen"))
+				for _, envelope := range transport.Envelopes() {
+					if !maps.Equal(want.Entries, envelope.Header.Trace) {
+						t.Errorf("envelope trace = %v, want %v", envelope.Header.Trace, want.Entries)
+					}
 				}
 			})
 		}

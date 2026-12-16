@@ -10,6 +10,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"github.com/getsentry/sentry-go/internal/debuglog"
+	"github.com/getsentry/sentry-go/internal/util"
 	"github.com/valyala/fasthttp"
 )
 
@@ -100,13 +101,13 @@ func (h *Handler) Handle(handler fasthttp.RequestHandler) fasthttp.RequestHandle
 			sentry.WithSpanOrigin(sentry.SpanOriginFastHTTP),
 		}
 
-		transaction := sentry.StartTransaction(
-			requestCtx,
-			fmt.Sprintf("%s %s", r.Method, string(ctx.Path())),
-			options...,
-		)
+		var transaction *sentry.Span
 		if created {
-			requestCtx = transaction.Context()
+			requestCtx, transaction = sentry.StartSpan(
+				requestCtx,
+				fmt.Sprintf("%s %s", r.Method, string(ctx.Path())),
+				options...,
+			)
 			transaction.SetData("http.request.method", r.Method)
 			defer func() {
 				status := ctx.Response.StatusCode()
@@ -119,18 +120,17 @@ func (h *Handler) Handle(handler fasthttp.RequestHandler) fasthttp.RequestHandle
 
 		scope.SetRequest(r)
 		scope.SetRequestBody(bytes.Clone(ctx.Request.Body()))
-		defer h.recoverWithSentry(requestCtx, ctx, cancel)
+		defer h.recoverWithSentry(requestCtx, cancel)
 
 		handler(ctx)
 	}
 }
 
-func (h *Handler) recoverWithSentry(requestCtx context.Context, ctx *fasthttp.RequestCtx, cancel context.CancelFunc) {
+func (h *Handler) recoverWithSentry(requestCtx context.Context, cancel context.CancelFunc) {
 	if err := recover(); err != nil {
-		requestCtx = context.WithValue(requestCtx, sentry.RequestContextKey, ctx)
 		eventID := sentry.Recover(requestCtx, err)
-		if eventID != nil && h.waitForDelivery {
-			sentry.ClientFromContext(requestCtx).Flush(h.timeout)
+		if eventID != "" && h.waitForDelivery {
+			util.FlushWithTimeout(sentry.ClientFromContext(requestCtx), h.timeout)
 		}
 		if h.repanic {
 			cancel()

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/internal/util"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -46,8 +47,8 @@ func recoverWithSentry(ctx context.Context, o ServerOptions, onRecover func()) {
 			onRecover()
 		}
 
-		if eventID != nil && o.WaitForDelivery {
-			sentry.ClientFromContext(ctx).Flush(o.Timeout)
+		if eventID != "" && o.WaitForDelivery {
+			util.FlushWithTimeout(sentry.ClientFromContext(ctx), o.Timeout)
 		}
 
 		if o.Repanic {
@@ -72,17 +73,16 @@ func startServerTransaction(ctx context.Context, fullMethod string) (context.Con
 
 	setScopeMetadata(scope, client, name, md)
 
-	transaction := sentry.StartTransaction(
-		ctx,
-		name,
-		sentry.ContinueFromHeaders(sentryTraceHeader, sentryBaggageHeader),
-		sentry.WithOpName(defaultServerOperationName),
-		sentry.WithDescription(name),
-		sentry.WithTransactionSource(sentry.SourceRoute),
-		sentry.WithSpanOrigin(sentry.SpanOriginGrpc),
-	)
+	var transaction *sentry.Span
 	if owned {
-		ctx = transaction.Context()
+		ctx, transaction = sentry.StartSpan(
+			ctx,
+			name,
+			sentry.ContinueFromHeaders(sentryTraceHeader, sentryBaggageHeader),
+			sentry.WithOpName(defaultServerOperationName),
+			sentry.WithTransactionSource(sentry.SourceRoute),
+			sentry.WithSpanOrigin(sentry.SpanOriginGrpc),
+		)
 		if service != "" {
 			transaction.SetData("rpc.service", service)
 		}

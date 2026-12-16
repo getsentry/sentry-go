@@ -13,15 +13,14 @@ import (
 func main() {
 	_ = sentry.Init(sentry.ClientOptions{
 		Dsn:              "",
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
+		TracesSampleRate: new(1.0),
 		BeforeSend: func(event *sentry.Event, hint *sentry.EventHint) *sentry.Event {
 			fmt.Println(event)
 			return event
 		},
-		BeforeSendTransaction: func(event *sentry.Event, hint *sentry.EventHint) *sentry.Event {
-			fmt.Println(event)
-			return event
+		BeforeSendTransaction: func(transaction *sentry.Transaction, hint *sentry.EventHint) *sentry.Transaction {
+			fmt.Println(transaction)
+			return transaction
 		},
 		Debug: true,
 	})
@@ -39,8 +38,7 @@ func main() {
 }
 
 func getExamplePage(ctx context.Context, httpClient *http.Client) error {
-	span := sentry.StartSpan(ctx, "getExamplePage")
-	ctx = span.Context()
+	ctx, span := sentry.StartSpan(ctx, "getExamplePage")
 	defer span.Finish()
 
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)

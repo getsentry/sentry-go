@@ -73,9 +73,29 @@ func newScopeData(propagationContext PropagationContext) scopeData {
 	}
 }
 
-// AddBreadcrumb adds new breadcrumb to the current scope
-// and optionally throws the old one if limit is reached.
-func (scope *Scope) AddBreadcrumb(breadcrumb *Breadcrumb, limit int) {
+func (scope *Scope) addBreadcrumb(client *Client, breadcrumb *Breadcrumb, options []BreadcrumbOption) {
+	limit := client.options.MaxBreadcrumbs
+	switch {
+	case limit < 0:
+		return
+	case limit == 0:
+		limit = defaultMaxBreadcrumbs
+	}
+	if client.options.BeforeBreadcrumb != nil {
+		resolved := breadcrumbOptions{}
+		for _, option := range options {
+			if option != nil {
+				option(&resolved)
+			}
+		}
+		if resolved.hint == nil {
+			resolved.hint = BreadcrumbHint{}
+		}
+		if breadcrumb = client.options.BeforeBreadcrumb(breadcrumb, resolved.hint); breadcrumb == nil {
+			debuglog.Println("breadcrumb dropped due to BeforeBreadcrumb callback.")
+			return
+		}
+	}
 	if breadcrumb.Timestamp.IsZero() {
 		breadcrumb.Timestamp = time.Now()
 	}
@@ -85,7 +105,7 @@ func (scope *Scope) AddBreadcrumb(breadcrumb *Breadcrumb, limit int) {
 
 	scope.breadcrumbs = append(scope.breadcrumbs, breadcrumb)
 	if len(scope.breadcrumbs) > limit {
-		scope.breadcrumbs = scope.breadcrumbs[1 : limit+1]
+		scope.breadcrumbs = scope.breadcrumbs[len(scope.breadcrumbs)-limit:]
 	}
 }
 
@@ -111,12 +131,19 @@ func (scope *Scope) ClearBreadcrumbs() {
 	scope.breadcrumbs = []*Breadcrumb{}
 }
 
-// AddAttachment adds new attachment to the current scope.
+// AddAttachment adds a copy of attachment to the current scope.
 func (scope *Scope) AddAttachment(attachment *Attachment) {
+	if attachment == nil {
+		return
+	}
+	// The copy is never modified, so every event of the scope shares it.
+	owned := *attachment
+	owned.Payload = slices.Clone(attachment.Payload)
+
 	scope.mu.Lock()
 	defer scope.mu.Unlock()
 
-	scope.attachments = append(scope.attachments, attachment)
+	scope.attachments = append(scope.attachments, &owned)
 }
 
 // ClearAttachments clears all attachments from the current scope.
@@ -321,14 +348,14 @@ func freezeDynamicSamplingContext(propagationContext *PropagationContext, client
 	}
 	applyStaticSamplingDecision(propagationContext, client)
 	dsc := dynamicSamplingContextFromPropagationContext(*propagationContext, client)
-	if client.options.EnableTracing && propagationContext.Sampled == SampledFalse {
+	if client.options.tracingEnabled() && propagationContext.Sampled == SampledFalse {
 		dsc.Entries["sampled"] = "false"
 	}
 	propagationContext.DynamicSamplingContext = dsc
 }
 
 func applyStaticSamplingDecision(propagationContext *PropagationContext, client *Client) {
-	if client.options.EnableTracing && client.options.TracesSampler == nil && client.options.TracesSampleRate == 0 {
+	if rate := client.options.TracesSampleRate; client.options.TracesSampler == nil && rate != nil && *rate == 0 {
 		if propagationContext.Sampled == SampledUndefined {
 			propagationContext.Sampled = SampledFalse
 		}
@@ -378,17 +405,6 @@ func (scope *Scope) AddEventProcessor(processor EventProcessor) {
 	scope.eventProcessors = append(scope.eventProcessors, processor)
 }
 
-// ApplyToEvent takes the data from the current scope and attaches it to the event.
-func (scope *Scope) ApplyToEvent(event *Event, hint *EventHint, client *Client) *Event {
-	client = normalizeClient(client)
-	var ctx context.Context
-	if hint != nil {
-		ctx = hint.Context
-	}
-	processors := scope.applyToEvent(ctx, event, client, client.options.MaxBreadcrumbs)
-	return client.runEventProcessors(event, hint, processors)
-}
-
 // applyToEvent applies the effective scope to event and returns the scope
 // processors so they can run after the scope lock is released.
 func (scope *Scope) applyToEvent(
@@ -398,7 +414,7 @@ func (scope *Scope) applyToEvent(
 	maxBreadcrumbs int,
 ) []EventProcessor {
 	snapshot, processors := scope.copyToEvent(event, maxBreadcrumbs)
-	applyRequestToEvent(event, client, snapshot.request, snapshot.requestBody)
+	event.Request = mergeRequest(client, snapshot.request, snapshot.requestBody, event.Request)
 	_, explicitTrace := event.Contexts[traceContextKey]
 	applyTraceToEvent(ctx, event, client, scope, snapshot.propagationContext, explicitTrace)
 	return processors
@@ -411,6 +427,7 @@ func applyScopesToEvent(
 	event *Event,
 	client *Client,
 	scope *Scope,
+	hint *EventHint,
 	maxBreadcrumbs int,
 ) (globalProcessors, scopeProcessors []EventProcessor) {
 	global := GlobalScope()
@@ -432,58 +449,39 @@ func applyScopesToEvent(
 	} else if snapshot.request == nil {
 		snapshot.request, snapshot.requestBody = globalSnapshot.request, globalSnapshot.requestBody
 	}
-	applyRequestToEvent(event, client, snapshot.request, snapshot.requestBody)
+	event.Request = mergeRequest(client, snapshot.request, snapshot.requestBody, event.Request)
+	if hint.Request == nil {
+		hint.Request = snapshot.request
+	}
 
 	_, explicitTrace := event.Contexts[traceContextKey]
 	applyTraceToEvent(ctx, event, client, scope, snapshot.propagationContext, explicitTrace)
 	return globalProcessors, scopeProcessors
 }
 
-func applyRequestToEvent(event *Event, client *Client, request *http.Request, body requestBody) {
-	if event.Request != nil || request == nil {
-		return
+// mergeRequest returns the event's request, or the scope's when the event has none.
+func mergeRequest(client *Client, request *http.Request, body requestBody, event *Request) *Request {
+	if event != nil || request == nil {
+		return event
 	}
-	event.Request = newRequest(request, client)
+	event = newRequest(request, client)
 	dc := client.GetDataCollection()
 	if body != nil && !body.Overflow() && dc.CollectHTTPBody(BodyIncomingRequest) {
-		event.Request.Data = dc.FilterHTTPBody(body.Bytes(), request.Header.Get("Content-Type"))
+		event.Data = dc.FilterHTTPBody(body.Bytes(), request.Header.Get("Content-Type"))
 	}
+	return event
 }
 
 func (scope *Scope) copyToEvent(event *Event, maxBreadcrumbs int) (scopeData, []EventProcessor) {
 	scope.mu.RLock()
 	defer scope.mu.RUnlock()
-	if len(scope.tags) > 0 {
-		if event.Tags == nil {
-			event.Tags = make(map[string]string, len(scope.tags))
-		}
-		for key, value := range scope.tags {
-			if _, exists := event.Tags[key]; !exists {
-				event.Tags[key] = value
-			}
-		}
-	}
-	if len(scope.contexts) > 0 {
-		if event.Contexts == nil {
-			event.Contexts = make(map[string]Context, len(scope.contexts))
-		}
-		for key, value := range scope.contexts {
-			if key == traceContextKey && event.Type == transactionType {
-				continue
-			}
-			if _, exists := event.Contexts[key]; !exists {
-				event.Contexts[key] = cloneContext(value)
-			}
-		}
-	}
+	event.Tags = mergeTags(scope.tags, event.Tags)
+	event.Contexts = mergeContexts(scope.contexts, event.Contexts)
 	// Copy slice-backed scope data while holding the read lock. Snapshotting
 	// only the slice headers would race with concurrent append operations.
 	event.Breadcrumbs = mergeBreadcrumbs(scope.breadcrumbs, event.Breadcrumbs, maxBreadcrumbs)
-	event.Attachments = prependSlice(scope.attachments, event.Attachments)
-	if event.User.IsEmpty() && !scope.user.IsEmpty() {
-		event.User = scope.user
-		event.User.Data = maps.Clone(scope.user.Data)
-	}
+	event.sdkMetaData.scopeAttachments = prependSlice(scope.attachments, event.sdkMetaData.scopeAttachments)
+	event.User = mergeUser(scope.user, event.User)
 	if len(event.Fingerprint) == 0 && len(scope.fingerprint) > 0 {
 		event.Fingerprint = slices.Clone(scope.fingerprint)
 	}
@@ -495,9 +493,6 @@ func (scope *Scope) copyToEvent(event *Event, maxBreadcrumbs int) (scopeData, []
 }
 
 func applyTraceToEvent(ctx context.Context, event *Event, client *Client, scope *Scope, propagation PropagationContext, explicit bool) {
-	if event.Type == transactionType {
-		return
-	}
 	// forPropagation initializes the trace's sampling metadata, on scope when
 	// there is one so that later captures and outgoing requests reuse it.
 	forPropagation := func() PropagationContext {
@@ -516,7 +511,7 @@ func applyTraceToEvent(ctx context.Context, event *Event, client *Client, scope 
 		trace = trace.withScope(propagation)
 		switch {
 		case trace.span != nil:
-			setEventTrace(event, trace.span.traceContext().Map())
+			setEventTrace(event, trace.span.traceContext().contextMap())
 		case trace.traceID == zeroTraceID:
 			return
 		case trace.propagation:
@@ -524,7 +519,7 @@ func applyTraceToEvent(ctx context.Context, event *Event, client *Client, scope 
 			if propagation.TraceID == zeroTraceID {
 				return
 			}
-			setEventTrace(event, propagation.Map())
+			setEventTrace(event, propagation.contextMap())
 			if !event.sdkMetaData.dsc.HasEntries() && !event.sdkMetaData.dsc.IsFrozen() {
 				event.sdkMetaData.dsc = propagation.DynamicSamplingContext
 			}
@@ -552,6 +547,33 @@ func applyTraceToEvent(ctx context.Context, event *Event, client *Client, scope 
 	}
 }
 
+// applyScopesToTransaction merges the context scope and the global scope into tx,
+// from more specific to less specific.
+func applyScopesToTransaction(tx *Transaction, client *Client, scope *Scope) *http.Request {
+	var snapshot scopeData
+	global := GlobalScope()
+	if scope != nil && scope != global {
+		snapshot = scope.copyToTransaction(tx)
+	}
+	globalSnapshot := global.copyToTransaction(tx)
+	if snapshot.request == nil {
+		snapshot.request, snapshot.requestBody = globalSnapshot.request, globalSnapshot.requestBody
+	}
+	tx.Request = mergeRequest(client, snapshot.request, snapshot.requestBody, tx.Request)
+	return snapshot.request
+}
+
+func (scope *Scope) copyToTransaction(tx *Transaction) scopeData {
+	scope.mu.RLock()
+	defer scope.mu.RUnlock()
+	tx.Tags = mergeTags(scope.tags, tx.Tags)
+	tx.Contexts = mergeContexts(scope.contexts, tx.Contexts)
+	// The trace context of a transaction is its root span.
+	delete(tx.Contexts, traceContextKey)
+	tx.User = mergeUser(scope.user, tx.User)
+	return scope.scopeData
+}
+
 // matchingDSC keeps sampling metadata from the selected trace only.
 func matchingDSC(traceID string, propagation PropagationContext, roots ...*Span) DynamicSamplingContext {
 	for _, root := range roots {
@@ -577,6 +599,47 @@ func setEventTrace(event *Event, trace Context) {
 		event.Contexts = make(map[string]Context)
 	}
 	event.Contexts[traceContextKey] = trace
+}
+
+// mergeTags adds the scope tags that the event does not set.
+func mergeTags(scope, event map[string]string) map[string]string {
+	if len(scope) == 0 {
+		return event
+	}
+	if event == nil {
+		event = make(map[string]string, len(scope))
+	}
+	for key, value := range scope {
+		if _, exists := event[key]; !exists {
+			event[key] = value
+		}
+	}
+	return event
+}
+
+// mergeContexts adds copies of the scope contexts that the event does not set.
+func mergeContexts(scope, event map[string]Context) map[string]Context {
+	if len(scope) == 0 {
+		return event
+	}
+	if event == nil {
+		event = make(map[string]Context, len(scope))
+	}
+	for key, value := range scope {
+		if _, exists := event[key]; !exists {
+			event[key] = cloneContext(value)
+		}
+	}
+	return event
+}
+
+// mergeUser returns the event's user, or a copy of the scope's when the event has none.
+func mergeUser(scope, event User) User {
+	if !event.IsEmpty() || scope.IsEmpty() {
+		return event
+	}
+	scope.Data = maps.Clone(scope.Data)
+	return scope
 }
 
 func mergeBreadcrumbs(scope, event []*Breadcrumb, limit int) []*Breadcrumb {
@@ -646,7 +709,7 @@ func mergeScopeAttributes(
 	}
 	setString("sentry.release", client.options.Release)
 	setString("sentry.environment", client.options.Environment)
-	setString("sentry.server.address", serverAddress)
+	setString("server.address", serverAddress)
 	setString("sentry.sdk.name", sdkName)
 	setString("sentry.sdk.version", client.sdkVersion)
 	user := global.user
@@ -710,19 +773,26 @@ func (trace activeTrace) withScope(propagation PropagationContext) activeTrace {
 	return trace
 }
 
+// resolveTrace returns the trace telemetry belongs to. The span ID is set
+// only when a span is active.
 func resolveTrace(scope *Scope, client *Client, ctxs ...context.Context) (TraceID, SpanID) {
+	trace := resolveActiveTrace(scope, client, ctxs...)
+	if trace.propagation {
+		return trace.traceID, zeroSpanID
+	}
+	return trace.traceID, trace.spanID
+}
+
+func resolveActiveTrace(scope *Scope, client *Client, ctxs ...context.Context) activeTrace {
 	trace := activeTraceFromContexts(client, ctxs...)
 	if trace.traceID == zeroTraceID && trace.span == nil {
 		if scope == nil {
 			// Neither a span nor a scope carries a trace, so start one.
-			return NewPropagationContext().TraceID, zeroSpanID
+			return trace.withScope(NewPropagationContext())
 		}
 		scope.mu.RLock()
 		trace = trace.withScope(scope.propagationContext)
 		scope.mu.RUnlock()
 	}
-	if trace.propagation {
-		return trace.traceID, zeroSpanID
-	}
-	return trace.traceID, trace.spanID
+	return trace
 }

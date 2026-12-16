@@ -99,19 +99,8 @@ func driverShapes(t *testing.T) []driverShape {
 
 func tracingOpts() sentrytest.Option {
 	return sentrytest.WithClientOptions(sentry.ClientOptions{
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
+		TracesSampleRate: new(1.0),
 	})
-}
-
-func transactionEvents(f *sentrytest.Fixture) []*sentry.Event {
-	var out []*sentry.Event
-	for _, e := range f.Events() {
-		if e.Type == "transaction" {
-			out = append(out, e)
-		}
-	}
-	return out
 }
 
 func TestIntegration_EmitsQueryAndExecSpans(t *testing.T) {
@@ -123,9 +112,7 @@ func TestIntegration_EmitsQueryAndExecSpans(t *testing.T) {
 				db := shape.newDB(t)
 
 				ctx := f.NewContext(context.Background())
-				parent := sentry.StartSpan(ctx, "root",
-					sentry.WithTransactionName("root"))
-				ctx = parent.Context()
+				ctx, parent := sentry.StartSpan(ctx, "root")
 
 				_, err := db.ExecContext(ctx, "INSERT INTO t VALUES (1)")
 				require.NoError(t, err)
@@ -138,13 +125,13 @@ func TestIntegration_EmitsQueryAndExecSpans(t *testing.T) {
 
 				f.Flush()
 
-				txns := transactionEvents(f)
+				txns := f.Transactions()
 				require.Len(t, txns, 1)
 				spans := txns[0].Spans
 				require.GreaterOrEqual(t, len(spans), 2,
 					"expected at least exec + query spans, got %d", len(spans))
 
-				var gotExec, gotQuery *sentry.Span
+				var gotExec, gotQuery *sentry.TransactionSpan
 				for _, s := range spans {
 					switch s.Op {
 					case "db.sql.exec":
@@ -195,9 +182,7 @@ func TestIntegration_TransactionSpansParentQueries(t *testing.T) {
 					db := shape.newDB(t)
 
 					ctx := f.NewContext(context.Background())
-					parent := sentry.StartSpan(ctx, "root",
-						sentry.WithTransactionName("root"))
-					ctx = parent.Context()
+					ctx, parent := sentry.StartSpan(ctx, "root")
 
 					tx, err := db.BeginTx(ctx, nil)
 					require.NoError(t, err)
@@ -213,10 +198,10 @@ func TestIntegration_TransactionSpansParentQueries(t *testing.T) {
 					parent.Finish()
 					f.Flush()
 
-					txns := transactionEvents(f)
+					txns := f.Transactions()
 					require.Len(t, txns, 1)
 
-					var txnSpan, execSpan, querySpan *sentry.Span
+					var txnSpan, execSpan, querySpan *sentry.TransactionSpan
 					for _, span := range txns[0].Spans {
 						switch span.Op {
 						case "db.sql.transaction":
@@ -272,10 +257,9 @@ func TestIntegration_TransactionExecObfuscatesPII(t *testing.T) {
 				db := shape.newDB(t)
 
 				ctx := f.NewContext(context.Background())
-				parent := sentry.StartSpan(ctx, "root",
-					sentry.WithTransactionName("root"))
+				ctx, parent := sentry.StartSpan(ctx, "root")
 
-				tx, err := db.BeginTx(parent.Context(), nil)
+				tx, err := db.BeginTx(ctx, nil)
 				require.NoError(t, err)
 
 				_, err = tx.ExecContext(context.Background(), query)
@@ -285,7 +269,7 @@ func TestIntegration_TransactionExecObfuscatesPII(t *testing.T) {
 				parent.Finish()
 				f.Flush()
 
-				txns := transactionEvents(f)
+				txns := f.Transactions()
 				require.Len(t, txns, 1)
 
 				for _, span := range txns[0].Spans {
@@ -317,9 +301,7 @@ func TestIntegration_ErrSkipDoesNotDuplicateSpans(t *testing.T) {
 		t.Cleanup(func() { _ = db.Close() })
 
 		ctx := f.NewContext(context.Background())
-		parent := sentry.StartSpan(ctx, "root",
-			sentry.WithTransactionName("root"))
-		ctx = parent.Context()
+		ctx, parent := sentry.StartSpan(ctx, "root")
 
 		_, err = db.ExecContext(ctx, "INSERT INTO t VALUES (1)")
 		require.NoError(t, err)
@@ -331,7 +313,7 @@ func TestIntegration_ErrSkipDoesNotDuplicateSpans(t *testing.T) {
 		parent.Finish()
 		f.Flush()
 
-		txns := transactionEvents(f)
+		txns := f.Transactions()
 		require.Len(t, txns, 1)
 		require.Len(t, txns[0].Spans, 2, "ErrSkip fallback must record exactly one span per operation")
 
@@ -403,9 +385,7 @@ func TestIntegration_ErrorStatusPropagates(t *testing.T) {
 				t.Cleanup(func() { _ = db.Close() })
 
 				ctx := f.NewContext(context.Background())
-				parent := sentry.StartSpan(ctx, "root",
-					sentry.WithTransactionName("root"))
-				ctx = parent.Context()
+				ctx, parent := sentry.StartSpan(ctx, "root")
 
 				_, err = db.ExecContext(ctx, "INSERT INTO t VALUES (1)")
 				require.True(t, errors.Is(err, fakedriver.ErrDriver),
@@ -414,11 +394,11 @@ func TestIntegration_ErrorStatusPropagates(t *testing.T) {
 				parent.Finish()
 				f.Flush()
 
-				txns := transactionEvents(f)
+				txns := f.Transactions()
 				require.Len(t, txns, 1)
 				require.NotEmpty(t, txns[0].Spans)
 
-				var execSpan *sentry.Span
+				var execSpan *sentry.TransactionSpan
 				for _, s := range txns[0].Spans {
 					if s.Op == "db.sql.exec" {
 						execSpan = s
@@ -447,7 +427,7 @@ func TestIntegration_NoParentSpanEmitsNothing(t *testing.T) {
 		require.NoError(t, err)
 
 		f.Flush()
-		assert.Empty(t, transactionEvents(f),
+		assert.Empty(t, f.Transactions(),
 			"no spans must be captured when ctx has no parent span")
 	}, tracingOpts())
 }

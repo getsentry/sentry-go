@@ -1,13 +1,13 @@
 package sentrynegroni
 
 import (
-	"context"
 	"net/http"
 	"time"
 
 	"github.com/getsentry/sentry-go"
 	"github.com/getsentry/sentry-go/internal/httputils"
 	"github.com/getsentry/sentry-go/internal/traceutils"
+	"github.com/getsentry/sentry-go/internal/util"
 	"github.com/urfave/negroni/v3"
 )
 
@@ -59,16 +59,16 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.Ha
 		sentry.WithSpanOrigin(sentry.SpanOriginNegroni),
 	}
 
-	transaction := sentry.StartTransaction(
-		ctx,
-		traceutils.GetHTTPSpanName(r),
-		options...,
-	)
+	var transaction *sentry.Span
 
 	rw := httputils.NewWrapResponseWriter(w, r.ProtoMajor)
 
 	if created {
-		ctx = transaction.Context()
+		ctx, transaction = sentry.StartSpan(
+			ctx,
+			traceutils.GetHTTPSpanName(r),
+			options...,
+		)
 		transaction.SetData("http.request.method", r.Method)
 		defer func() {
 			status := rw.Status()
@@ -87,10 +87,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.Ha
 
 func (h *handler) recoverWithSentry(r *http.Request) {
 	if err := recover(); err != nil {
-		ctx := context.WithValue(r.Context(), sentry.RequestContextKey, r)
+		ctx := r.Context()
 		eventID := sentry.Recover(ctx, err)
-		if eventID != nil && h.waitForDelivery {
-			sentry.ClientFromContext(ctx).Flush(h.timeout)
+		if eventID != "" && h.waitForDelivery {
+			util.FlushWithTimeout(sentry.ClientFromContext(ctx), h.timeout)
 		}
 		if h.repanic {
 			panic(err)
@@ -104,6 +104,5 @@ func PanicHandlerFunc(info *negroni.PanicInformation) {
 	ctx, scope := sentry.WithScope(info.Request.Context())
 	request := info.Request.WithContext(ctx)
 	scope.SetRequest(request)
-	ctx = context.WithValue(ctx, sentry.RequestContextKey, request)
 	sentry.Recover(ctx, info.RecoveredPanic)
 }

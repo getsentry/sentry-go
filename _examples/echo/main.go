@@ -16,11 +16,9 @@ func main() {
 	_ = sentry.Init(sentry.ClientOptions{
 		Dsn: "",
 		BeforeSend: func(event *sentry.Event, hint *sentry.EventHint) *sentry.Event {
-			if hint.Context != nil {
-				if req, ok := hint.Context.Value(sentry.RequestContextKey).(*http.Request); ok {
-					// You have access to the original Request
-					fmt.Println(req)
-				}
+			if hint.Request != nil {
+				// You have access to the original Request
+				fmt.Println(hint.Request)
 			}
 			fmt.Println(event)
 			return event
@@ -51,7 +49,7 @@ func main() {
 		sentry.CaptureMessage(captureCtx, "User provided unwanted query string, but we recovered just fine")
 
 		expensiveThing := func(ctx context.Context) error {
-			span := sentry.StartSpan(ctx, "expensive_thing")
+			_, span := sentry.StartSpan(ctx, "expensive_thing")
 			defer span.Finish()
 			// do resource intensive thing
 			return nil

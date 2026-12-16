@@ -15,7 +15,7 @@ func enhanceSentryEvent(handler fasthttp.RequestHandler) fasthttp.RequestHandler
 		sentry.ScopeFromContext(requestCtx).SetTag("someRandomTag", "maybeYouNeedIt")
 
 		expensiveThing := func(ctx context.Context) error {
-			span := sentry.StartSpan(ctx, "expensive_thing")
+			_, span := sentry.StartSpan(ctx, "expensive_thing")
 			defer span.Finish()
 			// do resource intensive thing
 			return nil
@@ -23,7 +23,7 @@ func enhanceSentryEvent(handler fasthttp.RequestHandler) fasthttp.RequestHandler
 
 		err := expensiveThing(requestCtx)
 		if err != nil {
-			sentry.CaptureException(requestCtx, err)
+			sentry.CaptureError(requestCtx, err)
 		}
 
 		handler(ctx)
@@ -34,11 +34,9 @@ func main() {
 	_ = sentry.Init(sentry.ClientOptions{
 		Dsn: "",
 		BeforeSend: func(event *sentry.Event, hint *sentry.EventHint) *sentry.Event {
-			if hint.Context != nil {
-				if ctx, ok := hint.Context.Value(sentry.RequestContextKey).(*fasthttp.RequestCtx); ok {
-					// You have access to the original Context if it panicked
-					fmt.Println(string(ctx.Request.Host()))
-				}
+			if hint.Request != nil {
+				// You have access to the request
+				fmt.Println(hint.Request.Host)
 			}
 			fmt.Println(event)
 			return event

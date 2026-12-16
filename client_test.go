@@ -10,7 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"slices"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,8 +19,10 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go/internal/debuglog"
+	"github.com/getsentry/sentry-go/internal/ratelimit"
 	"github.com/getsentry/sentry-go/internal/testutils"
 	"github.com/getsentry/sentry-go/protocol"
+	"github.com/getsentry/sentry-go/report"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	pkgErrors "github.com/pkg/errors"
@@ -44,7 +46,7 @@ func TestNewClientAllowsEmptyDSN(t *testing.T) {
 		t.Fatal("client with an empty DSN should remain enabled")
 	}
 
-	client.CaptureException(context.Background(), errors.New("custom error"))
+	client.CaptureError(context.Background(), errors.New("custom error"))
 	assertEqual(t, transport.lastEvent.Exception[0].Value, "custom error")
 }
 
@@ -58,9 +60,8 @@ func TestNewClientRejectsMalformedDSN(t *testing.T) {
 func TestNewClientEnvironmentVariables(t *testing.T) {
 	type got struct {
 		Debug            bool
-		SampleRate       float64
-		EnableTracing    bool
-		TracesSampleRate float64
+		SampleRate       *float64
+		TracesSampleRate *float64
 	}
 	for _, test := range []struct {
 		name    string
@@ -68,28 +69,26 @@ func TestNewClientEnvironmentVariables(t *testing.T) {
 		options ClientOptions
 		want    got
 	}{
-		{name: "unset", want: got{SampleRate: 1}},
+		{name: "unset"},
 		{
 			name: "set",
 			env:  map[string]string{"SENTRY_DEBUG": "true", "SENTRY_SAMPLE_RATE": "0", "SENTRY_TRACES_SAMPLE_RATE": " 0.5 "},
-			want: got{Debug: true, SampleRate: 0, EnableTracing: true, TracesSampleRate: 0.5},
+			want: got{Debug: true, SampleRate: new(0.0), TracesSampleRate: new(0.5)},
 		},
 		{
 			name:    "options win",
 			env:     map[string]string{"SENTRY_DEBUG": "false", "SENTRY_SAMPLE_RATE": "0.5", "SENTRY_TRACES_SAMPLE_RATE": "0.5"},
-			options: ClientOptions{Debug: true, SampleRate: 0.2, EnableTracing: true, TracesSampleRate: 1},
-			want:    got{Debug: true, SampleRate: 0.2, EnableTracing: true, TracesSampleRate: 1},
+			options: ClientOptions{Debug: true, SampleRate: new(0.0), TracesSampleRate: new(0.0)},
+			want:    got{Debug: true, SampleRate: new(0.0), TracesSampleRate: new(0.0)},
 		},
 		{
 			name:    "traces sampler wins",
 			env:     map[string]string{"SENTRY_TRACES_SAMPLE_RATE": "0.5"},
 			options: ClientOptions{TracesSampler: func(SamplingContext) float64 { return 1 }},
-			want:    got{SampleRate: 1},
 		},
 		{
 			name: "invalid",
 			env:  map[string]string{"SENTRY_DEBUG": "maybe", "SENTRY_SAMPLE_RATE": "1.5", "SENTRY_TRACES_SAMPLE_RATE": "NaN"},
-			want: got{SampleRate: 1},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -98,11 +97,13 @@ func TestNewClientEnvironmentVariables(t *testing.T) {
 			}
 			test.options.DebugWriter = io.Discard
 			client, err := NewClient(test.options)
-			require.NoError(t, err)
+			if err != nil {
+				t.Fatal(err)
+			}
 			defer client.Close()
 
 			o := client.Options()
-			if diff := cmp.Diff(test.want, got{o.Debug, o.SampleRate, o.EnableTracing, o.TracesSampleRate}); diff != "" {
+			if diff := cmp.Diff(test.want, got{o.Debug, o.SampleRate, o.TracesSampleRate}); diff != "" {
 				t.Errorf("options mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -124,27 +125,26 @@ func TestNoopClient(t *testing.T) {
 
 	captures := []struct {
 		name    string
-		capture func() *EventID
+		capture func() EventID
 	}{
-		{"message", func() *EventID { return first.CaptureMessage(context.Background(), "message") }},
-		{"exception", func() *EventID { return first.CaptureException(context.Background(), errors.New("exception")) }},
-		{"event", func() *EventID { return first.CaptureEvent(context.Background(), &Event{Message: "event"}) }},
-		{"nil event", func() *EventID { return CaptureEvent(ContextWithClient(context.Background(), first), nil) }},
-		{"check-in", func() *EventID {
+		{"message", func() EventID { return first.CaptureMessage(context.Background(), "message") }},
+		{"exception", func() EventID { return first.CaptureError(context.Background(), errors.New("exception")) }},
+		{"event", func() EventID { return first.CaptureEvent(context.Background(), &Event{Message: "event"}) }},
+		{"nil event", func() EventID { return CaptureEvent(ContextWithClient(context.Background(), first), nil) }},
+		{"check-in", func() EventID {
 			return first.CaptureCheckIn(context.Background(), &CheckIn{MonitorSlug: "cron", Status: CheckInStatusOK}, nil)
 		}},
-		{"recovered value", func() *EventID {
+		{"recovered value", func() EventID {
 			return Recover(ContextWithClient(context.Background(), first), "panic")
 		}},
 	}
 	for _, tt := range captures {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Nil(t, tt.capture())
+			assert.Empty(t, tt.capture())
 		})
 	}
 
-	assert.False(t, first.Flush(time.Second))
-	assert.False(t, first.FlushWithContext(context.Background()))
+	assert.False(t, first.Flush(context.Background()))
 	assert.NotPanics(t, first.Close)
 }
 
@@ -189,36 +189,36 @@ func newCaptureTestClient(t *testing.T, options ClientOptions) (*Client, *MockTr
 func TestCaptureMessageRouting(t *testing.T) {
 	for _, test := range []struct {
 		name        string
-		capture     func(context.Context, *Client) *EventID
+		capture     func(context.Context, *Client) EventID
 		destination string
 	}{
-		{"global fallback", func(ctx context.Context, _ *Client) *EventID {
+		{"global fallback", func(ctx context.Context, _ *Client) EventID {
 			return CaptureMessage(ctx, "message")
 		}, "global"},
-		{"nil scope preserves enrichment", func(ctx context.Context, _ *Client) *EventID {
+		{"nil scope preserves enrichment", func(ctx context.Context, _ *Client) EventID {
 			return CaptureMessage(ContextWithScope(ctx, nil), "message")
 		}, "global"},
-		{"nil client preserves global fallback", func(ctx context.Context, _ *Client) *EventID {
+		{"nil client preserves global fallback", func(ctx context.Context, _ *Client) EventID {
 			return CaptureMessage(ContextWithClient(ctx, nil), "message")
 		}, "global"},
-		{"nil client preserves local binding", func(ctx context.Context, local *Client) *EventID {
+		{"nil client preserves local binding", func(ctx context.Context, local *Client) EventID {
 			return CaptureMessage(ContextWithClient(ContextWithClient(ctx, local), nil), "message")
 		}, "local"},
-		{"inherited local binding", func(ctx context.Context, local *Client) *EventID {
+		{"inherited local binding", func(ctx context.Context, local *Client) EventID {
 			ctx, cancel := context.WithCancel(ContextWithClient(ctx, local))
 			defer cancel()
 			return CaptureMessage(ctx, "message")
 		}, "local"},
-		{"replacement binding", func(ctx context.Context, local *Client) *EventID {
+		{"replacement binding", func(ctx context.Context, local *Client) EventID {
 			return CaptureMessage(ContextWithClient(ContextWithClient(ctx, local), ClientFromContext(ctx)), "message")
 		}, "global"},
-		{"direct receiver overrides context client", func(ctx context.Context, local *Client) *EventID {
+		{"direct receiver overrides context client", func(ctx context.Context, local *Client) EventID {
 			return local.CaptureMessage(ContextWithClient(ctx, ClientFromContext(ctx)), "message")
 		}, "local"},
-		{"explicit noop", func(ctx context.Context, _ *Client) *EventID {
+		{"explicit noop", func(ctx context.Context, _ *Client) EventID {
 			return CaptureMessage(ContextWithClient(ctx, NewNoopClient()), "message")
 		}, "none"},
-		{"no initialized client", func(_ context.Context, _ *Client) *EventID {
+		{"no initialized client", func(_ context.Context, _ *Client) EventID {
 			setGlobalClient(nil)
 			return CaptureMessage(nil, "message") //nolint:staticcheck // Exercise the nil-context no-op fallback.
 		}, "none"},
@@ -233,12 +233,12 @@ func TestCaptureMessageRouting(t *testing.T) {
 			scope.SetTag("source", test.name)
 			id := test.capture(ContextWithScope(context.Background(), scope), local)
 			if test.destination == "none" {
-				assert.Nil(t, id)
+				assert.Empty(t, id)
 				assert.Empty(t, globalTransport.Events())
 				assert.Empty(t, localTransport.Events())
 				return
 			}
-			require.NotNil(t, id)
+			require.NotEmpty(t, id)
 			target, other := globalTransport, localTransport
 			if test.destination == "local" {
 				target, other = localTransport, globalTransport
@@ -256,8 +256,8 @@ func TestBackgroundCaptureStartsNewTrace(t *testing.T) {
 	client, transport := newCaptureTestClient(t, ClientOptions{})
 	ctx := ContextWithClient(context.Background(), client)
 
-	require.NotNil(t, CaptureMessage(ctx, "first"))
-	require.NotNil(t, CaptureMessage(ctx, "second"))
+	require.NotEmpty(t, CaptureMessage(ctx, "first"))
+	require.NotEmpty(t, CaptureMessage(ctx, "second"))
 	require.Len(t, transport.Events(), 2)
 	first := transport.Events()[0].Contexts["trace"][traceIDContextKey]
 	second := transport.Events()[1].Contexts["trace"][traceIDContextKey]
@@ -306,8 +306,8 @@ func TestWithScopeCreatesIndependentRoots(t *testing.T) {
 	firstCtx, _ := WithScope(context.Background())
 	secondCtx, _ := WithScope(context.Background())
 	global.SetTag("global-after", "after")
-	require.NotNil(t, CaptureMessage(ContextWithClient(firstCtx, client), "first root"))
-	require.NotNil(t, CaptureMessage(ContextWithClient(secondCtx, client), "second root"))
+	require.NotEmpty(t, CaptureMessage(ContextWithClient(firstCtx, client), "first root"))
+	require.NotEmpty(t, CaptureMessage(ContextWithClient(secondCtx, client), "second root"))
 	require.Len(t, transport.Events(), 2)
 	assert.Equal(t, "before", transport.Events()[0].Tags["global-before"])
 	assert.Equal(t, "after", transport.Events()[0].Tags["global-after"])
@@ -332,7 +332,7 @@ func TestWithScopeClonesParentTrace(t *testing.T) {
 	child.SetTag("child-only", "value")
 	assert.Equal(t, "parent", parent.propagationContextSnapshot().DynamicSamplingContext.Entries["release"])
 	assert.Equal(t, "child", child.propagationContextSnapshot().DynamicSamplingContext.Entries["release"])
-	require.NotNil(t, CaptureMessage(ContextWithClient(ctx, client), "child"))
+	require.NotEmpty(t, CaptureMessage(ContextWithClient(ctx, client), "child"))
 	require.Len(t, transport.Events(), 1)
 
 	assert.Equal(t, "parent", transport.Events()[0].Tags["source"])
@@ -354,16 +354,22 @@ func TestCaptureMessageCopiesHintAndUsesContext(t *testing.T) {
 		},
 	})
 	captureCtx = ContextWithClient(captureCtx, client)
-	captureCtx = ContextWithScope(captureCtx, NewScope())
-	require.NotNil(t, CaptureMessage(captureCtx, "message", WithEventHint(provided)))
+	scope := NewScope()
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	scope.SetRequest(request)
+	captureCtx = ContextWithScope(captureCtx, scope)
+	require.NotEmpty(t, CaptureMessage(captureCtx, "message", WithEventHint(provided)))
 
 	require.NotNil(t, received)
 	assert.NotSame(t, provided, received)
 	assert.Equal(t, "data", received.Data)
 	assert.Equal(t, "provided", received.Context.Value(key{}))
 	assert.Same(t, providedCtx, provided.Context)
+	if received.Request != request || provided.Request != nil {
+		t.Errorf("received.Request = %p, provided.Request = %p; want the scope's request %p on the received hint only", received.Request, provided.Request, request)
+	}
 
-	require.NotNil(t, CaptureMessage(captureCtx, "message with inferred hint context", WithEventHint(&EventHint{})))
+	require.NotEmpty(t, CaptureMessage(captureCtx, "message with inferred hint context", WithEventHint(&EventHint{})))
 	assert.Equal(t, "capture", received.Context.Value(key{}))
 }
 
@@ -384,13 +390,13 @@ func TestCaptureMessagePreservesActiveSpanTraceContext(t *testing.T) {
 			} else {
 				ctx = ContextWithScope(ctx, NewScope())
 			}
-			transaction := StartTransaction(ctx, "request", WithOpName("http.server"))
+			transactionCtx, transaction := StartSpan(ctx, "request", WithOpName("http.server"))
 			transaction.SetData("http.request.method", http.MethodGet)
 			capture := CaptureMessage
 			if test.directClient {
 				capture = client.CaptureMessage
 			}
-			require.NotNil(t, capture(transaction.Context(), "message"))
+			require.NotEmpty(t, capture(transactionCtx, "message"))
 			require.Equal(t, Context{
 				traceIDContextKey: transaction.TraceID.String(),
 				spanIDContextKey:  transaction.SpanID.String(),
@@ -401,14 +407,22 @@ func TestCaptureMessagePreservesActiveSpanTraceContext(t *testing.T) {
 	}
 }
 
-func TestCaptureMessageEmptyString(t *testing.T) {
-	client, scope, transport := setupClientTest()
-	ctx := ContextWithClient(ContextWithScope(context.Background(), scope), client)
-	if diff := cmp.Diff((*EventID)(nil), CaptureMessage(ctx, "")); diff != "" {
-		t.Errorf("event ID (-want +got):\n%s", diff)
-	}
-	if diff := cmp.Diff(0, len(transport.Events())); diff != "" {
-		t.Errorf("event count (-want +got):\n%s", diff)
+func TestCaptureEmptyInputSendsNothing(t *testing.T) {
+	for name, capture := range map[string]func(context.Context) EventID{
+		"empty message": func(ctx context.Context) EventID { return CaptureMessage(ctx, "") },
+		"nil error":     func(ctx context.Context) EventID { return CaptureError(ctx, nil) },
+		"nil event":     func(ctx context.Context) EventID { return CaptureEvent(ctx, nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, scope, transport := setupClientTest()
+			ctx := ContextWithClient(ContextWithScope(context.Background(), scope), client)
+			if diff := cmp.Diff(EventID(""), capture(ctx)); diff != "" {
+				t.Errorf("event ID (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(0, len(transport.Events())); diff != "" {
+				t.Errorf("event count (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -449,18 +463,7 @@ type captureExceptionTest struct {
 	want []Exception
 }
 
-func TestCaptureExceptionNil(t *testing.T) {
-	client, scope, transport := setupClientTest()
-	ctx := ContextWithClient(ContextWithScope(context.Background(), scope), client)
-	if diff := cmp.Diff((*EventID)(nil), CaptureException(ctx, nil)); diff != "" {
-		t.Errorf("event ID (-want +got):\n%s", diff)
-	}
-	if diff := cmp.Diff(0, len(transport.Events())); diff != "" {
-		t.Errorf("event count (-want +got):\n%s", diff)
-	}
-}
-
-func TestCaptureException(t *testing.T) {
+func TestCaptureError(t *testing.T) {
 	basicTests := []captureExceptionTest{
 		{
 			name: "SimpleError",
@@ -648,7 +651,7 @@ func TestCaptureException(t *testing.T) {
 		for _, tt := range grp.tests {
 			t.Run(grp.name+"/"+tt.name, func(t *testing.T) {
 				client, _, transport := setupClientTest()
-				CaptureException(ContextWithClient(context.Background(), client), tt.err)
+				CaptureError(ContextWithClient(context.Background(), client), tt.err)
 				if transport.lastEvent == nil {
 					t.Fatal("missing event")
 				}
@@ -700,7 +703,7 @@ func TestCaptureEvent(t *testing.T) {
 		},
 	}
 	got := transport.lastEvent
-	opts := cmp.Options{cmpopts.IgnoreFields(Event{}, "Release", "Contexts"), cmpopts.IgnoreFields(Event{}, "sdkMetaData", "serializedTags", "serializedContexts", "serializedBreadcrumbs", "serializedException", "serializedUser", "serializationSafe")}
+	opts := cmp.Options{cmpopts.IgnoreFields(Event{}, "Release", "Contexts"), cmpopts.IgnoreFields(Event{}, "sdkMetaData")}
 	if diff := cmp.Diff(want, got, opts); diff != "" {
 		t.Errorf("Event mismatch (-want +got):\n%s", diff)
 	}
@@ -714,17 +717,6 @@ func TestCaptureEventShouldSendEventWithMessage(t *testing.T) {
 	assertEqual(t, transport.lastEvent.Message, "event message")
 }
 
-func TestCaptureEventNil(t *testing.T) {
-	client, scope, transport := setupClientTest()
-	ctx := ContextWithClient(ContextWithScope(context.Background(), scope), client)
-	if diff := cmp.Diff((*EventID)(nil), CaptureEvent(ctx, nil)); diff != "" {
-		t.Errorf("event ID (-want +got):\n%s", diff)
-	}
-	if diff := cmp.Diff(0, len(transport.Events())); diff != "" {
-		t.Errorf("event count (-want +got):\n%s", diff)
-	}
-}
-
 func TestCaptureLevelPrecedence(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -736,7 +728,7 @@ func TestCaptureLevelPrecedence(t *testing.T) {
 			name:       "capture helper default below scope",
 			scopeLevel: LevelWarning,
 			capture: func(ctx context.Context, client *Client) {
-				client.CaptureException(ctx, errors.New("boom"))
+				client.CaptureError(ctx, errors.New("boom"))
 			},
 			want: LevelWarning,
 		},
@@ -759,7 +751,7 @@ func TestCaptureLevelPrecedence(t *testing.T) {
 		{
 			name: "capture helper default reaches scope processors",
 			capture: func(ctx context.Context, client *Client) {
-				client.CaptureException(ctx, errors.New("boom"))
+				client.CaptureError(ctx, errors.New("boom"))
 			},
 			want: LevelError,
 		},
@@ -788,45 +780,53 @@ func TestCaptureLevelPrecedence(t *testing.T) {
 func TestCaptureUpdatesLastEventID(t *testing.T) {
 	tests := []struct {
 		name       string
-		capture    func(context.Context, *Client) *EventID
+		capture    func(context.Context, *Client) EventID
 		wantChange bool
 	}{
 		{
 			name: "message",
-			capture: func(ctx context.Context, client *Client) *EventID {
+			capture: func(ctx context.Context, client *Client) EventID {
 				return client.CaptureMessage(ctx, "next")
 			},
 			wantChange: true,
 		},
 		{
-			name: "exception",
-			capture: func(ctx context.Context, client *Client) *EventID {
+			name: "error",
+			capture: func(ctx context.Context, client *Client) EventID {
+				return client.CaptureError(ctx, errors.New("next"))
+			},
+			wantChange: true,
+		},
+		{
+			name: "deprecated exception",
+			capture: func(ctx context.Context, client *Client) EventID {
 				return client.CaptureException(ctx, errors.New("next"))
 			},
 			wantChange: true,
 		},
 		{
 			name: "event",
-			capture: func(ctx context.Context, client *Client) *EventID {
+			capture: func(ctx context.Context, client *Client) EventID {
 				return client.CaptureEvent(ctx, NewEvent())
 			},
 			wantChange: true,
 		},
 		{
 			name: "check-in",
-			capture: func(ctx context.Context, client *Client) *EventID {
+			capture: func(ctx context.Context, client *Client) EventID {
 				return client.CaptureCheckIn(ctx, &CheckIn{MonitorSlug: "cron", Status: CheckInStatusOK}, nil)
 			},
 		},
 		{
 			name: "transaction",
-			capture: func(ctx context.Context, client *Client) *EventID {
-				return client.CaptureEvent(ctx, &Event{Type: transactionType})
+			capture: func(ctx context.Context, client *Client) EventID {
+				client.captureTransaction(ctx, &Transaction{}, nil)
+				return ""
 			},
 		},
 		{
 			name: "dropped event",
-			capture: func(ctx context.Context, client *Client) *EventID {
+			capture: func(ctx context.Context, client *Client) EventID {
 				client.AddEventProcessor(func(*Event, *EventHint) *Event { return nil })
 				return client.CaptureMessage(ctx, "dropped")
 			},
@@ -837,30 +837,30 @@ func TestCaptureUpdatesLastEventID(t *testing.T) {
 			client, _ := newCaptureTestClient(t, ClientOptions{})
 			ctx := ContextWithScope(context.Background(), NewScope())
 			previousID := client.CaptureMessage(ctx, "previous")
-			require.NotNil(t, previousID)
+			require.NotEmpty(t, previousID)
 
 			capturedID := test.capture(ctx, client)
 			if test.wantChange {
-				require.NotNil(t, capturedID)
-				assert.Equal(t, *capturedID, LastEventID(ctx))
+				require.NotEmpty(t, capturedID)
+				assert.Equal(t, capturedID, LastEventID(ctx))
 			} else {
-				assert.Equal(t, *previousID, LastEventID(ctx))
+				assert.Equal(t, previousID, LastEventID(ctx))
 			}
 		})
 	}
 
 	client, _ := newCaptureTestClient(t, ClientOptions{})
-	require.NotNil(t, client.CaptureMessage(context.Background(), "no scope"))
+	require.NotEmpty(t, client.CaptureMessage(context.Background(), "no scope"))
 	assert.Empty(t, LastEventID(context.Background()))
 
 	scope := NewScope()
 	ctx := ContextWithScope(context.Background(), scope)
 	capturedID := client.CaptureMessage(ctx, "lifecycle")
-	require.NotNil(t, capturedID)
+	require.NotEmpty(t, capturedID)
 	clone := scope.Clone()
 	scope.Clear()
 	assert.Empty(t, clone.lastEventIDSnapshot())
-	assert.Equal(t, *capturedID, scope.lastEventIDSnapshot())
+	assert.Equal(t, capturedID, scope.lastEventIDSnapshot())
 }
 
 func TestCaptureCheckIn(t *testing.T) {
@@ -925,27 +925,35 @@ func TestCaptureCheckIn(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			client, _, transport := setupClientTest()
+			client.AddEventProcessor(func(event *Event, _ *EventHint) *Event {
+				t.Error("event processor ran for a check-in")
+				return event
+			})
 			client.CaptureCheckIn(context.Background(), tt.checkIn, tt.monitorConfig)
-			capturedEvent := transport.lastEvent
+			checkIns := transport.CheckIns()
 
-			if tt.expectNilEvent && capturedEvent == nil {
-				// Event is nil as expected, nothing else to check
+			if tt.expectNilEvent {
+				if len(checkIns) != 0 {
+					t.Fatalf("got %d check-ins, want none", len(checkIns))
+				}
 				return
 			}
 
-			if capturedEvent == nil {
-				t.Fatal("missing event")
+			if len(checkIns) != 1 {
+				t.Fatalf("got %d check-ins, want 1", len(checkIns))
 			}
 
-			if capturedEvent.Type != checkInType {
-				t.Errorf("Event type mismatch: want %s, got %s", checkInType, capturedEvent.Type)
+			want := &MockCheckIn{
+				ID:          tt.checkIn.ID,
+				MonitorSlug: tt.checkIn.MonitorSlug,
+				Status:      tt.checkIn.Status,
+				Duration:    tt.checkIn.Duration.Seconds(),
 			}
-
-			if diff := cmp.Diff(capturedEvent.CheckIn, tt.checkIn); diff != "" {
-				t.Errorf("CheckIn mismatch (-want +got):\n%s", diff)
+			if tt.monitorConfig != nil {
+				want.MonitorConfig, _ = json.Marshal(tt.monitorConfig)
 			}
-
-			if diff := cmp.Diff(capturedEvent.MonitorConfig, tt.monitorConfig); diff != "" {
+			ignored := cmpopts.IgnoreFields(MockCheckIn{}, "Release", "Environment", "Contexts")
+			if diff := cmp.Diff(want, checkIns[0], ignored); diff != "" {
 				t.Errorf("CheckIn mismatch (-want +got):\n%s", diff)
 			}
 		})
@@ -969,20 +977,20 @@ func TestCaptureCheckInExistingID(t *testing.T) {
 	}, monitorConfig)
 
 	checkInID2 := client.CaptureCheckIn(context.Background(), &CheckIn{
-		ID:          *checkInID,
+		ID:          checkInID,
 		MonitorSlug: "cron",
 		Status:      CheckInStatusOK,
 		Duration:    time.Minute,
 	}, monitorConfig)
 
-	if *checkInID != *checkInID2 {
-		t.Errorf("Expecting equivalent CheckInID: %s and %s", *checkInID, *checkInID2)
+	if checkInID != checkInID2 {
+		t.Errorf("Expecting equivalent CheckInID: %s and %s", checkInID, checkInID2)
 	}
 }
 
 func TestSampleRateCanDropEvent(t *testing.T) {
 	client, scope, transport := setupClientTest()
-	client.options.SampleRate = 0.000000000000001
+	client.options.SampleRate = new(0.0)
 
 	client.CaptureMessage(ContextWithScope(context.Background(), scope), "Foo")
 
@@ -1020,10 +1028,23 @@ func TestBeforeSendCanDropEvent(t *testing.T) {
 	}
 }
 
+func TestBeforeSendCanReplaceEvent(t *testing.T) {
+	client, scope, transport := setupClientTest()
+	client.options.BeforeSend = func(_ *Event, _ *EventHint) *Event {
+		return &Event{Message: "replaced"}
+	}
+
+	id := client.CaptureMessage(ContextWithScope(context.Background(), scope), "Foo")
+
+	if id == "" || id != transport.lastEvent.EventID {
+		t.Errorf("CaptureMessage returned %q, the sent event has %q", id, transport.lastEvent.EventID)
+	}
+}
+
 func TestBeforeSendGetAccessToEventHint(t *testing.T) {
 	client, scope, transport := setupClientTest()
 	client.options.BeforeSend = func(event *Event, hint *EventHint) *Event {
-		if ex, ok := hint.OriginalException.(customComplexError); ok {
+		if ex, ok := hint.OriginalError.(customComplexError); ok {
 			event.Message = event.Exception[0].Value + " " + ex.AnswerToLife()
 		}
 		return event
@@ -1031,7 +1052,7 @@ func TestBeforeSendGetAccessToEventHint(t *testing.T) {
 	ex := customComplexError{Message: "Foo"}
 
 	ctx := ContextWithClient(ContextWithScope(context.Background(), scope), client)
-	CaptureException(ctx, ex, WithEventHint(&EventHint{OriginalException: ex}))
+	CaptureError(ctx, ex)
 
 	assertEqual(t, transport.lastEvent.Message, "customComplexError: Foo 42")
 }
@@ -1039,55 +1060,62 @@ func TestBeforeSendGetAccessToEventHint(t *testing.T) {
 func TestBeforeSendTransactionCanDropTransaction(t *testing.T) {
 	transport := &MockTransport{}
 	ctx := NewTestContext(ClientOptions{
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
+		TracesSampleRate: new(1.0),
 		Transport:        transport,
 		BeforeSend: func(event *Event, _ *EventHint) *Event {
 			t.Error("beforeSend should not be called")
 			return event
 		},
-		BeforeSendTransaction: func(event *Event, _ *EventHint) *Event {
-			assertEqual(t, event.Transaction, "Foo")
+		BeforeSendTransaction: func(tx *Transaction, _ *EventHint) *Transaction {
+			assertEqual(t, tx.Name, "Foo")
 			return nil
 		},
 	})
 
-	transaction := StartTransaction(ctx,
+	_, transaction := StartSpan(ctx,
 		"Foo",
 	)
 	transaction.Finish()
 
-	if transport.lastEvent != nil {
-		t.Error("expected event to be dropped")
+	if len(transport.Transactions()) != 0 {
+		t.Error("expected transaction to be dropped")
 	}
 }
 
 func TestBeforeSendTransactionIsCalled(t *testing.T) {
 	transport := &MockTransport{}
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
 	ctx := NewTestContext(ClientOptions{
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
+		TracesSampleRate: new(1.0),
 		Transport:        transport,
 		BeforeSend: func(event *Event, _ *EventHint) *Event {
 			t.Error("beforeSend should not be called")
 			return event
 		},
-		BeforeSendTransaction: func(event *Event, _ *EventHint) *Event {
-			assertEqual(t, event.Transaction, "Foo")
-			event.Transaction = "Bar"
-			return event
+		BeforeSendTransaction: func(tx *Transaction, hint *EventHint) *Transaction {
+			assertEqual(t, tx.Name, "Foo")
+			assert.Same(t, request, hint.Request)
+			return &Transaction{Name: "Bar", Trace: tx.Trace}
 		},
 	})
+	processor := func(event *Event, _ *EventHint) *Event {
+		t.Error("event processors should not be called")
+		return event
+	}
+	ClientFromContext(ctx).AddEventProcessor(processor)
+	ScopeFromContext(ctx).AddEventProcessor(processor)
+	ScopeFromContext(ctx).SetRequest(request)
 
-	transaction := StartTransaction(ctx,
+	_, transaction := StartSpan(ctx,
 		"Foo",
 	)
 	transaction.Finish()
 
-	lastEvent := transport.lastEvent
-	assertEqual(t, lastEvent.Transaction, "Bar")
+	sent := transport.Transactions()[0]
+	assertEqual(t, sent.Name, "Bar")
 	// Make sure it's the same span
-	assertEqual(t, lastEvent.Contexts["trace"]["span_id"], transaction.SpanID.String())
+	assertEqual(t, sent.Trace.SpanID, transaction.SpanID)
+	assertEqual(t, transport.Envelopes()[0].Header.Trace["trace_id"], transaction.TraceID.String())
 }
 
 func TestIgnoreErrors(t *testing.T) {
@@ -1181,20 +1209,29 @@ func TestIgnoreTransactions(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			transport := &MockTransport{}
 			ctx := NewTestContext(ClientOptions{
-				EnableTracing:      true,
-				TracesSampleRate:   1.0,
+				TracesSampleRate:   new(1.0),
 				Transport:          transport,
 				IgnoreTransactions: tt.ignoreTransactions,
 			})
 
-			transaction := StartTransaction(ctx,
+			_, transaction := StartSpan(ctx,
 				tt.transaction,
 			)
 			transaction.Finish()
 
-			dropped := transport.lastEvent == nil
+			dropped := len(transport.Transactions()) == 0
 			if tt.expectDrop != dropped {
 				t.Errorf("expected event to be dropped")
+			}
+			var wantOutcomes map[outcomeKey]uint64
+			if tt.expectDrop {
+				wantOutcomes = map[outcomeKey]uint64{
+					{Reason: report.ReasonEventProcessor, Category: ratelimit.CategoryTransaction}: 1,
+					{Reason: report.ReasonEventProcessor, Category: ratelimit.CategorySpan}:        1,
+				}
+			}
+			if diff := cmp.Diff(wantOutcomes, takeOutcomes(ClientFromContext(ctx).reports), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("client report mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
@@ -1203,16 +1240,15 @@ func TestIgnoreTransactions(t *testing.T) {
 func TestTraceIgnoreStatusCode_EmptyCode(t *testing.T) {
 	transport := &MockTransport{}
 	ctx := NewTestContext(ClientOptions{
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
+		TracesSampleRate: new(1.0),
 		Transport:        transport,
 	})
 
-	transaction := StartTransaction(ctx, "test")
+	_, transaction := StartSpan(ctx, "test")
 	// Transaction has no http.response.status_code
 	transaction.Finish()
 
-	dropped := transport.lastEvent == nil
+	dropped := len(transport.Transactions()) == 0
 	assertEqual(t, dropped, false, "expected transaction to not be dropped")
 }
 
@@ -1308,14 +1344,13 @@ func TestTraceIgnoreStatusCodes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			transport := &MockTransport{}
 			ctx := NewTestContext(ClientOptions{
-				EnableTracing:          true,
-				TracesSampleRate:       1.0,
+				TracesSampleRate:       new(1.0),
 				Transport:              transport,
 				TraceIgnoreStatusCodes: tt.ignoreStatusCodes,
 			})
 
-			transaction := StartTransaction(ctx, "test")
-			child := transaction.StartChild("child")
+			transactionCtx, transaction := StartSpan(ctx, "test")
+			_, child := StartSpan(transactionCtx, "child")
 			child.Finish()
 			firstExportAfterFinish := name == "404 in ignore range" || name == "Single status code as single-element slice"
 			var baggage string
@@ -1329,7 +1364,7 @@ func TestTraceIgnoreStatusCodes(t *testing.T) {
 				assertBaggageStringsEqual(t, baggage, transaction.ToBaggage())
 			}
 
-			dropped := transport.lastEvent == nil
+			dropped := len(transport.Transactions()) == 0
 			if tt.expectDrop != dropped {
 				if tt.expectDrop {
 					t.Errorf("expected transaction with status code %d to be dropped", tt.statusCode)
@@ -1339,8 +1374,8 @@ func TestTraceIgnoreStatusCodes(t *testing.T) {
 			}
 			if firstExportAfterFinish {
 				require.Equal(t, SampledFalse, transaction.Sampled)
-				require.NotNil(t, CaptureMessage(transaction.Context(), "after finish"))
-				dsc, err := DynamicSamplingContextFromHeader([]byte(GetBaggage(transaction.Context())))
+				require.NotEmpty(t, CaptureMessage(transactionCtx, "after finish"))
+				dsc, err := DynamicSamplingContextFromHeader([]byte(GetBaggage(transactionCtx)))
 				require.NoError(t, err)
 				require.Equal(t, "true", dsc.Entries["sampled"])
 				require.Equal(t, "1", dsc.Entries["sample_rate"])
@@ -1434,7 +1469,7 @@ func TestClientOptions_OrgIDShouldOverrideParsed(t *testing.T) {
 
 func BenchmarkProcessEvent(b *testing.B) {
 	c, err := NewClient(ClientOptions{
-		SampleRate: 0.25,
+		SampleRate: new(0.25),
 		Transport:  &MockTransport{},
 	})
 	if err != nil {
@@ -1479,7 +1514,7 @@ func TestRecover(t *testing.T) {
 		}
 		got := events[0]
 		opts := cmp.Options{
-			cmpopts.IgnoreFields(Event{}, "sdkMetaData", "serializedTags", "serializedContexts", "serializedBreadcrumbs", "serializedException", "serializedUser", "serializationSafe"),
+			cmpopts.IgnoreFields(Event{}, "sdkMetaData"),
 			cmp.Transformer("SimplifiedEvent", func(e *Event) *Event {
 				return &Event{
 					Message:   e.Message,
@@ -1503,6 +1538,9 @@ func TestRecover(t *testing.T) {
 				if hint.Context != captureCtx {
 					t.Fatal("unexpected context value")
 				}
+				if !reflect.DeepEqual(hint.RecoveredPanic, tt.v) {
+					t.Errorf("hint.RecoveredPanic = %v, want %v", hint.RecoveredPanic, tt.v)
+				}
 				return event
 			})
 			func() {
@@ -1515,6 +1553,12 @@ func TestRecover(t *testing.T) {
 				t.Error("event processor not called, could not test that hint has context")
 			}
 		})
+	}
+}
+
+func TestNoopClientDataCollection(t *testing.T) {
+	if !NewNoopClient().Options().DataCollection.CollectCookies() {
+		t.Error("CollectCookies() = false, want true")
 	}
 }
 
@@ -1576,7 +1620,7 @@ func TestClientRoutesEventsByDelivery(t *testing.T) {
 		buffered bool
 	}{
 		{"wrapped async is buffered", NewHTTPTransport(), true},
-		{"custom transport is buffered", &NoopTransport{}, true},
+		{"custom transport is buffered", &noopTransport{}, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1632,16 +1676,12 @@ func TestClientSetsUpTransport(t *testing.T) {
 						<-release
 						return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 					})},
-					HTTPTransport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
-						t.Error("HTTPClient must take precedence over HTTPTransport")
-						return nil, errors.New("unexpected request")
-					}),
 				})
 				require.NoError(t, err)
 				defer func() { unblock(); client.Close() }()
 				ctx, _ := WithScope(ContextWithClient(context.Background(), client))
 				go func() {
-					assert.NotNil(t, client.CaptureMessage(ctx, "inline capture"))
+					assert.NotEmpty(t, client.CaptureMessage(ctx, "inline capture"))
 					captures.Add(1)
 				}()
 				synctest.Wait()
@@ -1655,7 +1695,7 @@ func TestClientSetsUpTransport(t *testing.T) {
 				NewMeter(ctx).Count("batched.metric", 1)
 				synctest.Wait()
 				require.EqualValues(t, 1, requests.Load(), "partial batches stay buffered with every transport")
-				require.True(t, client.Flush(testutils.FlushTimeout()))
+				require.True(t, testutils.FlushWithTimeout(client, testutils.FlushTimeout()))
 				require.EqualValues(t, 3, requests.Load())
 			})
 		})
@@ -1698,7 +1738,7 @@ func TestTelemetryEnvelopeCarriesIntegrations(t *testing.T) {
 	t.Cleanup(func() { client.Close() })
 
 	client.CaptureMessage(context.Background(), "ping")
-	require.True(t, client.Flush(testutils.FlushTimeout()), "flush timed out")
+	require.True(t, testutils.FlushWithTimeout(client, testutils.FlushTimeout()), "flush timed out")
 
 	select {
 	case <-requestReceived:
@@ -1737,7 +1777,7 @@ func TestClient_SetupTelemetryBuffer_NoDSN(t *testing.T) {
 	if client.telemetryProcessor == nil {
 		t.Fatal("expected telemetryProcessor to not be nil when DSN is missing")
 	}
-	require.IsType(t, &NoopTransport{}, client.Transport)
+	require.IsType(t, &noopTransport{}, client.transport)
 	t.Cleanup(client.Close)
 }
 
@@ -1788,16 +1828,16 @@ func setupMultiClientEnv(t *testing.T) *multiClientEnv {
 
 func (e *multiClientEnv) resetTransports() {
 	e.transport1.mu.Lock()
-	e.transport1.events = nil
+	e.transport1.events, e.transport1.logs, e.transport1.metrics = nil, nil, nil
 	e.transport1.mu.Unlock()
 	e.transport2.mu.Lock()
-	e.transport2.events = nil
+	e.transport2.events, e.transport2.logs, e.transport2.metrics = nil, nil, nil
 	e.transport2.mu.Unlock()
 }
 
 func (e *multiClientEnv) flushAll() {
-	e.client1.Flush(5 * time.Second)
-	e.client2.Flush(5 * time.Second)
+	testutils.FlushWithTimeout(e.client1, 5*time.Second)
+	testutils.FlushWithTimeout(e.client2, 5*time.Second)
 }
 
 func eventTraceID(t *testing.T, ev *Event) TraceID {
@@ -1830,15 +1870,15 @@ func TestClient_MultiClientSetup(t *testing.T) {
 		NewLogger(e.ctx2).Info().WithCtx(e.ctx2).Emit("log-from-client2")
 		e.flushAll()
 
-		require.Len(t, e.transport1.Events(), 1, "client1 transport should have 1 log event")
-		require.Len(t, e.transport2.Events(), 1, "client2 transport should have 1 log event")
-		require.Len(t, e.transport1.Events()[0].Logs, 1)
-		require.Len(t, e.transport2.Events()[0].Logs, 1)
-		assert.Equal(t, "log-from-client1", e.transport1.Events()[0].Logs[0].Body)
-		assert.Equal(t, "log-from-client2", e.transport2.Events()[0].Logs[0].Body)
-		assert.Equal(t, e.traceID1, e.transport1.Events()[0].Logs[0].TraceID,
+		require.Len(t, e.transport1.LogBatches(), 1, "client1 transport should have 1 log event")
+		require.Len(t, e.transport2.LogBatches(), 1, "client2 transport should have 1 log event")
+		require.Len(t, e.transport1.LogBatches()[0].Logs, 1)
+		require.Len(t, e.transport2.LogBatches()[0].Logs, 1)
+		assert.Equal(t, "log-from-client1", e.transport1.LogBatches()[0].Logs[0].Body)
+		assert.Equal(t, "log-from-client2", e.transport2.LogBatches()[0].Logs[0].Body)
+		assert.Equal(t, e.traceID1, e.transport1.LogBatches()[0].Logs[0].TraceID,
 			"log on client1 should carry scope1's trace ID")
-		assert.Equal(t, e.traceID2, e.transport2.Events()[0].Logs[0].TraceID,
+		assert.Equal(t, e.traceID2, e.transport2.LogBatches()[0].Logs[0].TraceID,
 			"log on client2 should carry scope2's trace ID")
 		e.resetTransports()
 
@@ -1846,12 +1886,12 @@ func TestClient_MultiClientSetup(t *testing.T) {
 		NewMeter(e.ctx2).Count("counter-from-client2", 2)
 		e.flushAll()
 
-		require.Len(t, e.transport1.Events(), 1, "client1 transport should have 1 metric event")
-		require.Len(t, e.transport2.Events(), 1, "client2 transport should have 1 metric event")
-		require.Len(t, e.transport1.Events()[0].Metrics, 1)
-		require.Len(t, e.transport2.Events()[0].Metrics, 1)
-		assert.Equal(t, "counter-from-client1", e.transport1.Events()[0].Metrics[0].Name)
-		assert.Equal(t, "counter-from-client2", e.transport2.Events()[0].Metrics[0].Name)
+		require.Len(t, e.transport1.MetricBatches(), 1, "client1 transport should have 1 metric event")
+		require.Len(t, e.transport2.MetricBatches(), 1, "client2 transport should have 1 metric event")
+		require.Len(t, e.transport1.MetricBatches()[0].Metrics, 1)
+		require.Len(t, e.transport2.MetricBatches()[0].Metrics, 1)
+		assert.Equal(t, "counter-from-client1", e.transport1.MetricBatches()[0].Metrics[0].Name)
+		assert.Equal(t, "counter-from-client2", e.transport2.MetricBatches()[0].Metrics[0].Name)
 	})
 
 	t.Run("signals_respect_emit_context_client", func(t *testing.T) {
@@ -1876,18 +1916,19 @@ func TestClient_MultiClientSetup(t *testing.T) {
 				meter.WithCtx(emitCtx).Count("cross-context-count", 1)
 				e.flushAll()
 
-				assert.Empty(t, e.transport1.Events(), "creation-time client should not receive the signals")
-				events := e.transport2.Events()
-				slices.SortFunc(events, func(a, b *Event) int { return strings.Compare(a.Type, b.Type) })
-				require.Len(t, events, 2, "emit-context client should receive the signals")
-				require.Len(t, events[0].Logs, 1)
-				require.Len(t, events[1].Metrics, 1)
-				assert.Equal(t, "cross-context-log", events[0].Logs[0].Body)
-				assert.Equal(t, "cross-context-count", events[1].Metrics[0].Name)
-				assert.Equal(t, wantTraceID, events[0].Logs[0].TraceID)
-				assert.Equal(t, wantTraceID, events[1].Metrics[0].TraceID)
-				assert.Equal(t, "release-2", events[0].Logs[0].Attributes["sentry.release"].AsString())
-				assert.Equal(t, "release-2", events[1].Metrics[0].Attributes["sentry.release"].AsString())
+				assert.Empty(t, e.transport1.LogBatches(), "creation-time client should not receive the signals")
+				assert.Empty(t, e.transport1.MetricBatches(), "creation-time client should not receive the signals")
+				logs, metrics := e.transport2.LogBatches(), e.transport2.MetricBatches()
+				require.Len(t, logs, 1, "emit-context client should receive the signals")
+				require.Len(t, metrics, 1, "emit-context client should receive the signals")
+				require.Len(t, logs[0].Logs, 1)
+				require.Len(t, metrics[0].Metrics, 1)
+				assert.Equal(t, "cross-context-log", logs[0].Logs[0].Body)
+				assert.Equal(t, "cross-context-count", metrics[0].Metrics[0].Name)
+				assert.Equal(t, wantTraceID, logs[0].Logs[0].TraceID)
+				assert.Equal(t, wantTraceID, metrics[0].Metrics[0].TraceID)
+				assert.Equal(t, "release-2", logs[0].Logs[0].Attributes["sentry.release"].AsString())
+				assert.Equal(t, "release-2", metrics[0].Metrics[0].Attributes["sentry.release"].AsString())
 			})
 		}
 	})
@@ -1904,8 +1945,10 @@ func TestClient_MultiClientSetup(t *testing.T) {
 		NewMeter(e.ctx2).WithCtx(disabledCtx).Count("suppressed", 1)
 		e.flushAll()
 
-		assert.Empty(t, e.transport1.Events())
-		require.Len(t, e.transport2.Events(), 2)
+		assert.Empty(t, e.transport1.LogBatches())
+		assert.Empty(t, e.transport1.MetricBatches())
+		require.Len(t, e.transport2.LogBatches(), 1)
+		require.Len(t, e.transport2.MetricBatches(), 1)
 	})
 
 	t.Run("signals_use_creation_context_as_fallback", func(t *testing.T) {
@@ -1917,30 +1960,31 @@ func TestClient_MultiClientSetup(t *testing.T) {
 		meter.WithCtx(context.TODO()).Count("fallback-context-count", 1)
 		e.flushAll()
 
-		events := e.transport1.Events()
-		slices.SortFunc(events, func(a, b *Event) int { return strings.Compare(a.Type, b.Type) })
-		require.Len(t, events, 2)
-		assert.Empty(t, e.transport2.Events())
-		assert.Equal(t, e.traceID1, events[0].Logs[0].TraceID)
-		assert.Equal(t, e.traceID1, events[1].Metrics[0].TraceID)
+		logs, metrics := e.transport1.LogBatches(), e.transport1.MetricBatches()
+		require.Len(t, logs, 1)
+		require.Len(t, metrics, 1)
+		assert.Empty(t, e.transport2.LogBatches())
+		assert.Empty(t, e.transport2.MetricBatches())
+		assert.Equal(t, e.traceID1, logs[0].Logs[0].TraceID)
+		assert.Equal(t, e.traceID1, metrics[0].Metrics[0].TraceID)
 	})
 	t.Run("explicit client owns the transaction and concurrent DSC", func(t *testing.T) {
-		creator, creatorTransport := newCaptureTestClient(t, ClientOptions{EnableTracing: true, TracesSampleRate: 1, Release: "creator"})
-		override, overrideTransport := newCaptureTestClient(t, ClientOptions{EnableTracing: true, TracesSampleRate: 1, Release: "override"})
+		creator, creatorTransport := newCaptureTestClient(t, ClientOptions{TracesSampleRate: new(1.0), Release: "creator"})
+		override, overrideTransport := newCaptureTestClient(t, ClientOptions{TracesSampleRate: new(1.0), Release: "override"})
 		ctx, _ := WithScope(ContextWithClient(context.Background(), creator))
-		root := StartTransaction(ctx, "root")
-		child := StartSpan(ContextWithClient(root.Context(), override), "child")
+		rootCtx, root := StartSpan(ctx, "root")
+		childCtx, child := StartSpan(ContextWithClient(rootCtx, override), "child")
 		var wg sync.WaitGroup
 		headers := make(chan string, 16)
 		for range 16 {
 			wg.Go(func() {
 				headers <- child.ToBaggage()
-				CaptureMessage(child.Context(), "capture")
+				CaptureMessage(childCtx, "capture")
 			})
 		}
 		wg.Wait()
 		close(headers)
-		want := DynamicSamplingContextFromTransaction(root)
+		want := root.dynamicSamplingContextForPropagation()
 		require.Equal(t, "creator", want.Entries["release"])
 		for header := range headers {
 			got, err := DynamicSamplingContextFromHeader([]byte(header))
@@ -1953,9 +1997,8 @@ func TestClient_MultiClientSetup(t *testing.T) {
 		}
 		child.Finish()
 		root.Finish()
-		require.Len(t, creatorTransport.Events(), 1)
-		require.Equal(t, transactionType, creatorTransport.Events()[0].Type)
-		require.Equal(t, want.Entries, creatorTransport.Events()[0].sdkMetaData.dsc.Entries)
+		require.Len(t, creatorTransport.Transactions(), 1)
+		require.Equal(t, want.Entries, creatorTransport.Envelopes()[0].Header.Trace)
 	})
 	t.Run("unbound transaction follows later Init with frozen DSC", func(t *testing.T) {
 		previousClient := globalClientSnapshot()
@@ -1963,8 +2006,7 @@ func TestClient_MultiClientSetup(t *testing.T) {
 			setGlobalClient(previousClient)
 		})
 		initClient := func(release string, transport *MockTransport) {
-			require.NoError(t, Init(ClientOptions{
-				EnableTracing: true, TracesSampleRate: 1, Release: release,
+			require.NoError(t, Init(ClientOptions{TracesSampleRate: new(1.0), Release: release,
 				Transport: transport, Integrations: func([]Integration) []Integration { return nil },
 			}))
 			t.Cleanup(globalClientSnapshot().Close)
@@ -1972,17 +2014,28 @@ func TestClient_MultiClientSetup(t *testing.T) {
 		first, second := &MockTransport{}, &MockTransport{}
 		initClient("first", first)
 		ctx := ContextWithScope(context.Background(), NewScope())
-		root := StartTransaction(ctx, "unbound")
+		_, root := StartSpan(ctx, "unbound")
 		frozen := root.ToBaggage()
 		require.Contains(t, frozen, "sentry-release=first")
 		frozenDSC, err := DynamicSamplingContextFromHeader([]byte(frozen))
 		require.NoError(t, err)
 		initClient("second", second)
 		root.Finish()
-		assert.Empty(t, first.Events())
-		events := second.Events()
-		require.Len(t, events, 1)
-		assert.Equal(t, transactionType, events[0].Type)
-		assert.Equal(t, frozenDSC.Entries, events[0].sdkMetaData.dsc.Entries)
+		assert.Empty(t, first.Envelopes())
+		require.Len(t, second.Transactions(), 1)
+		assert.Equal(t, frozenDSC.Entries, second.Envelopes()[0].Header.Trace)
 	})
+}
+
+func TestNewClientCopiesSampleRates(t *testing.T) {
+	rate := 1.0
+	client, _ := NewClient(ClientOptions{SampleRate: &rate, TracesSampleRate: &rate})
+
+	rate = 0
+	options := client.Options()
+	*options.SampleRate, *options.TracesSampleRate = 0, 0
+
+	if got := client.Options(); *got.SampleRate != 1 || *got.TracesSampleRate != 1 {
+		t.Errorf("SampleRate = %v, TracesSampleRate = %v, want 1 for both", *got.SampleRate, *got.TracesSampleRate)
+	}
 }

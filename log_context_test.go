@@ -11,18 +11,17 @@ func TestSentryLogger_ShouldLinkToCorrectSpan(t *testing.T) {
 	transport := &MockTransport{}
 	err := Init(ClientOptions{
 		Dsn:              testDsn,
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
+		TracesSampleRate: new(1.0),
 		Transport:        transport,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer Flush(testutils.FlushTimeout())
+	defer testutils.FlushWithTimeout(ClientFromContext(context.Background()), testutils.FlushTimeout())
 
 	ctx1, _ := WithScope(context.Background())
-	span1 := StartTransaction(ctx1, "request-1")
-	ctx1 = span1.Context()
+	span1Ctx, span1 := StartSpan(ctx1, "request-1")
+	ctx1 = span1Ctx
 	traceID1 := span1.TraceID
 
 	logger := NewLogger(ctx1)
@@ -31,16 +30,16 @@ func TestSentryLogger_ShouldLinkToCorrectSpan(t *testing.T) {
 	span1.Finish()
 
 	ctx2, _ := WithScope(context.Background())
-	span2 := StartTransaction(ctx2, "request-2")
-	ctx2 = span2.Context()
+	span2Ctx, span2 := StartSpan(ctx2, "request-2")
+	ctx2 = span2Ctx
 	traceID2 := span2.TraceID
 
 	logger.Info().Emit("Log from request-1 logger during request-2")
 	logger.Info().WithCtx(ctx2).Emit("Explicit override to request-2")
 	span2.Finish()
 
-	Flush(testutils.FlushTimeout())
-	events := transport.Events()
+	testutils.FlushWithTimeout(ClientFromContext(context.Background()), testutils.FlushTimeout())
+	events := transport.LogBatches()
 	var logs []struct {
 		message string
 		traceID TraceID

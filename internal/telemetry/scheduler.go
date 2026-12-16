@@ -113,7 +113,7 @@ func (s *Scheduler) Stop(timeout time.Duration) {
 		s.closed = true
 		s.mu.Unlock()
 
-		s.FlushWithContext(ctx)
+		s.Flush(ctx)
 
 		// Cancel under s.mu
 		s.mu.Lock()
@@ -165,7 +165,7 @@ func (s *Scheduler) Add(item Item) bool {
 	return accepted
 }
 
-func (s *Scheduler) FlushWithContext(ctx context.Context) bool {
+func (s *Scheduler) Flush(ctx context.Context) bool {
 	select {
 	case s.processing <- struct{}{}:
 		defer func() { <-s.processing }()
@@ -176,11 +176,11 @@ func (s *Scheduler) FlushWithContext(ctx context.Context) bool {
 	if !s.flushBuffers(ctx) {
 		return false
 	}
-	if !s.transport.FlushWithContext(ctx) {
+	if !s.transport.Flush(ctx) {
 		return false
 	}
 	if s.sendClientReport(ctx) {
-		return s.transport.FlushWithContext(ctx)
+		return s.transport.Flush(ctx)
 	}
 	return true
 }
@@ -269,20 +269,19 @@ func (s *Scheduler) processNextBatch() {
 }
 
 func (s *Scheduler) processItems(ctx context.Context, buffer Buffer[Item], category ratelimit.Category, force bool) {
-	var items []Item
-
+	pending := 1
 	if force {
-		items = buffer.Drain()
-	} else {
-		items = buffer.PollIfReady()
+		pending = buffer.Size()
 	}
-
-	if len(items) == 0 {
-		return
-	}
-
-	for _, item := range s.envelopeConvertibles(category, items) {
-		s.sendItem(ctx, item, true)
+	for pending > 0 && ctx.Err() == nil {
+		items := buffer.PollIfReady(force)
+		if len(items) == 0 {
+			return
+		}
+		pending -= len(items)
+		for _, item := range s.envelopeConvertibles(category, items) {
+			s.sendItem(ctx, item, true)
+		}
 	}
 }
 
@@ -306,22 +305,16 @@ func (s *Scheduler) envelopeConvertibles(category ratelimit.Category, items []It
 
 // sendItem converts the item to an envelope and attaches pending client reports.
 func (s *Scheduler) sendItem(ctx context.Context, item EnvelopeConvertible, wait bool) bool {
-	header := &protocol.EnvelopeHeader{
-		EventID: item.GetEventID(),
-		SentAt:  time.Now(),
-		Dsn:     s.dsn,
-		Trace:   item.GetDynamicSamplingContext(),
-		Sdk:     item.GetSdkInfo(),
-	}
-	if header.Sdk == nil {
-		header.Sdk = s.resolveSdkInfo()
-	}
-
-	envelope, err := item.ToEnvelope(header)
+	envelope, err := item.ToEnvelope()
 	if err != nil {
 		debuglog.Printf("error while converting to envelope: %v", err)
 		item.DiscardCounts().Record(s.reports, report.ReasonInternalError)
 		return false
+	}
+	header := envelope.Header
+	header.SentAt, header.Dsn = time.Now(), s.dsn
+	if header.Sdk == nil {
+		header.Sdk = s.resolveSdkInfo()
 	}
 	discard := Discard{Counts: item.DiscardCounts(), Report: s.attachReport(envelope)}
 	return s.sendEnvelope(WithDiscard(ctx, discard), envelope, wait)
@@ -332,7 +325,7 @@ func (s *Scheduler) sendItem(ctx context.Context, item EnvelopeConvertible, wait
 // With wait, a queue-full rejection flushes the transport and retries once.
 func (s *Scheduler) sendEnvelope(ctx context.Context, envelope *protocol.Envelope, wait bool) bool {
 	err := s.transport.SendEnvelope(ctx, envelope)
-	if wait && errors.Is(err, ErrQueueFull) && s.transport.FlushWithContext(ctx) {
+	if wait && errors.Is(err, ErrQueueFull) && s.transport.Flush(ctx) {
 		err = s.transport.SendEnvelope(ctx, envelope)
 	}
 	if err == nil {

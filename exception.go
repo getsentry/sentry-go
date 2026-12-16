@@ -78,7 +78,7 @@ func convertErrorDFS(err error, exceptions *[]Exception, parentID *int, source s
 	exception := Exception{
 		Value:      err.Error(),
 		Type:       reflect.TypeOf(err).String(),
-		Stacktrace: ExtractStacktrace(err),
+		Stacktrace: extractStacktrace(err),
 	}
 
 	currentID := len(*exceptions)
@@ -102,7 +102,7 @@ func convertErrorDFS(err error, exceptions *[]Exception, parentID *int, source s
 
 	*exceptions = append(*exceptions, exception)
 
-	if maxErrorDepth >= 0 && currentDepth >= maxErrorDepth {
+	if maxErrorDepth >= 0 && currentDepth+1 >= maxErrorDepth {
 		return
 	}
 

@@ -2,6 +2,7 @@ package sentry_test
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	"github.com/getsentry/sentry-go"
@@ -17,7 +18,7 @@ func TestBaggageBeforeClientBinding(t *testing.T) {
 		baggage  string
 	}{
 		{name: "local trace"},
-		{name: "incoming DSC", incoming: true, baggage: "sentry-trace_id=11111111111111111111111111111111,sentry-public_key=upstream,sentry-release=upstream"},
+		{name: "incoming DSC", incoming: true, baggage: "sentry-trace_id=11111111111111111111111111111111,sentry-public_key=upstream,sentry-release=upstream,sentry-sample_rand=0.5"},
 		{name: "incoming frozen empty DSC", incoming: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -48,10 +49,12 @@ func TestBaggageBeforeClientBinding(t *testing.T) {
 				require.Equal(t, "enabled", after.Entries["release"])
 			}
 			require.Equal(t, trace, sentry.GetTraceparent(ctx))
-			require.NotNil(t, sentry.CaptureMessage(ctx, "after client binding"))
+			require.NotEmpty(t, sentry.CaptureMessage(ctx, "after client binding"))
 			f.Flush()
 			require.Len(t, f.Events(), 1)
-			require.Equal(t, after.Entries, f.Events()[0].GetDynamicSamplingContext())
+			if got := f.Envelopes()[0].Header.Trace; !maps.Equal(after.Entries, got) {
+				t.Errorf("envelope trace = %v, want %v", got, after.Entries)
+			}
 		})
 	}
 }

@@ -1,6 +1,6 @@
 // Package sentrytest provides test fixtures for the Sentry Go SDK.
 //
-// Fixture bundles a context, scope, client, and MockTransport with assertion helpers,
+// Fixture bundles a context, scope, client, and recording transport with assertion helpers,
 // eliminating boilerplate across integration and unit tests.
 //
 // Isolated mode (default) creates a context and scope safe for parallel tests.
@@ -14,6 +14,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"github.com/getsentry/sentry-go/internal/testutils"
+	"github.com/getsentry/sentry-go/protocol"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 )
@@ -67,7 +68,7 @@ func WithClientOptions(opts sentry.ClientOptions) Option {
 }
 
 // Fixture provides an isolated Sentry environment for testing.
-// It bundles a context, scope, client, and MockTransport with assertion helpers.
+// It bundles a context, scope, client, and recording transport with assertion helpers.
 type Fixture struct {
 	// T is the test context.
 	T testing.TB
@@ -78,11 +79,11 @@ type Fixture struct {
 	// Scope is the fixture's isolated scope.
 	Scope *sentry.Scope
 
-	// Client is the fixture's client, configured with the MockTransport.
+	// Client is the fixture's client, configured with the recording transport.
 	Client *sentry.Client
 
 	// Transport captures all events sent through the client.
-	Transport *sentry.MockTransport
+	Transport *Transport
 
 	// useSynctest indicates the fixture is running inside a synctest bubble.
 	useSynctest bool
@@ -125,7 +126,7 @@ func newFixture(t testing.TB, useSynctest bool, opts ...Option) *Fixture {
 		opt(cfg)
 	}
 
-	transport := &sentry.MockTransport{}
+	transport := &Transport{}
 	cfg.opts.Transport = transport
 
 	if cfg.opts.Dsn == "" {
@@ -171,7 +172,7 @@ func (f *Fixture) Flush() {
 	if f.useSynctest {
 		synctest.Wait()
 	}
-	if ok := f.Client.Flush(testutils.FlushTimeout()); !ok {
+	if ok := testutils.FlushWithTimeout(f.Client, testutils.FlushTimeout()); !ok {
 		f.T.Error("Fixture: client flush timed out")
 	}
 }
@@ -186,12 +187,21 @@ func (f *Fixture) NewContext(parent context.Context) context.Context {
 	return sentry.ContextWithClient(ctx, f.Client)
 }
 
-// Events returns all captured events, including transactions.
+// Envelopes returns the envelopes handed to the transport so far.
+func (f *Fixture) Envelopes() []*protocol.Envelope {
+	return f.Transport.Envelopes()
+}
+
+// Events returns all captured events.
 //
-// TODO: Add typed helper views (errors, transactions, logs, metrics,
-// check-ins).
+// TODO: Add typed helper views (logs, metrics, check-ins).
 func (f *Fixture) Events() []*sentry.Event {
 	return f.Transport.Events()
+}
+
+// Transactions returns all captured transactions.
+func (f *Fixture) Transactions() []*sentry.Transaction {
+	return f.Transport.Transactions()
 }
 
 // AssertEventCount flushes and asserts the number of captured events.
