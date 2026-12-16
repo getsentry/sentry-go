@@ -161,32 +161,6 @@ func (b *RingBuffer[T]) PollBatch(maxItems int) []T {
 	return result
 }
 
-func (b *RingBuffer[T]) Drain() []T {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	if b.size == 0 {
-		return nil
-	}
-
-	result := make([]T, b.size)
-	index := 0
-	var zero T
-
-	for i := 0; i < b.size; i++ {
-		pos := (b.head + i) % b.capacity
-		result[index] = b.items[pos]
-		b.items[pos] = zero
-		index++
-	}
-
-	b.head = 0
-	b.tail = 0
-	b.size = 0
-
-	return result
-}
-
 func (b *RingBuffer[T]) Peek() (T, bool) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
@@ -320,7 +294,7 @@ func (b *RingBuffer[T]) MarkFlushed() {
 	b.lastFlushTime = time.Now()
 }
 
-func (b *RingBuffer[T]) PollIfReady() []T {
+func (b *RingBuffer[T]) PollIfReady(force bool) []T {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -328,7 +302,7 @@ func (b *RingBuffer[T]) PollIfReady() []T {
 		return nil
 	}
 
-	ready := b.size >= b.batchSize ||
+	ready := force || b.size >= b.batchSize ||
 		(b.timeout > 0 && time.Since(b.lastFlushTime) >= b.timeout)
 
 	if !ready {

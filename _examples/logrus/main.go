@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"os"
 	"time"
 
@@ -23,11 +22,9 @@ func main() {
 	err := sentry.Init(sentry.ClientOptions{
 		Dsn: "your-public-dsn",
 		BeforeSend: func(event *sentry.Event, hint *sentry.EventHint) *sentry.Event {
-			if hint.Context != nil {
-				if req, ok := hint.Context.Value(sentry.RequestContextKey).(*http.Request); ok {
-					// You have access to the original Request
-					fmt.Println(req)
-				}
+			if hint.Request != nil {
+				// You have access to the original Request
+				fmt.Println(hint.Request)
 			}
 			fmt.Println(event)
 			return event
@@ -47,13 +44,19 @@ func main() {
 		logrus.FatalLevel,
 		logrus.PanicLevel,
 	})
-	defer logHook.Flush(5 * time.Second)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		logHook.Flush(ctx)
+	}()
 	logger.AddHook(logHook)
 
 	// Flushes before calling os.Exit(1) when using logger.Fatal
 	// (else all defers are not called, and Sentry does not have time to send the log)
 	logrus.RegisterExitHandler(func() {
-		logHook.Flush(5 * time.Second)
+		flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		logHook.Flush(flushCtx)
+		cancel()
 	})
 
 	// Log a InfoLevel entry STDERR which is sent as a log to Sentry

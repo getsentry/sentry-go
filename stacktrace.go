@@ -19,8 +19,7 @@ const unknown string = "unknown"
 
 // Stacktrace holds information about the frames of the stack.
 type Stacktrace struct {
-	Frames        []Frame `json:"frames,omitempty"`
-	FramesOmitted []uint  `json:"frames_omitted,omitempty"`
+	Frames []Frame `json:"frames,omitempty"`
 }
 
 // NewStacktrace creates a stacktrace using runtime.Callers.
@@ -47,23 +46,43 @@ func NewStacktrace() *Stacktrace {
 // Use of reflection allows us to not have a hard dependency on any given
 // package, so we don't have to import it.
 
-// ExtractStacktrace creates a new Stacktrace based on the given error.
-func ExtractStacktrace(err error) *Stacktrace {
+// extractStacktrace creates a new Stacktrace based on the given error.
+func extractStacktrace(err error) *Stacktrace {
 	method := extractReflectedStacktraceMethod(err)
 
-	var pcs []uintptr
+	var runtimeFrames []runtime.Frame
 
 	if method.IsValid() {
-		pcs = extractPcs(method)
-	} else {
-		pcs = extractXErrorsPC(err)
+		result := method.Call(nil)[0]
+
+		if result.Kind() == reflect.Slice && result.Type().Elem() == reflect.TypeOf(runtime.Frame{}) {
+			// The error already resolved its frames (for example samber/oops).
+			// Resolving their PCs a second time would shift the lines and
+			// expand inlined calls twice, so the frames are used as they are.
+			// They come innermost first like runtime.Callers, while
+			// createFrames expects outermost first.
+			runtimeFrames = make([]runtime.Frame, result.Len())
+			for i := range runtimeFrames {
+				frame := result.Index(i).Interface().(runtime.Frame)
+				if frame.Function == "" && frame.PC != 0 {
+					// A frame built by hand may carry only its PC.
+					if fn := runtime.FuncForPC(frame.PC); fn != nil {
+						frame.Function = fn.Name()
+					}
+				}
+				runtimeFrames[len(runtimeFrames)-1-i] = frame
+			}
+		} else if pcs := extractPcs(result); len(pcs) > 0 {
+			runtimeFrames = extractFrames(pcs)
+		}
+	} else if pcs := extractXErrorsPC(err); len(pcs) > 0 {
+		runtimeFrames = extractFrames(pcs)
 	}
 
-	if len(pcs) == 0 {
+	if len(runtimeFrames) == 0 {
 		return nil
 	}
 
-	runtimeFrames := extractFrames(pcs)
 	frames := createFrames(runtimeFrames)
 
 	stacktrace := Stacktrace{
@@ -102,10 +121,8 @@ func extractReflectedStacktraceMethod(err error) reflect.Value {
 	return reflect.Value{}
 }
 
-func extractPcs(method reflect.Value) []uintptr {
+func extractPcs(stacktrace reflect.Value) []uintptr {
 	var pcs []uintptr
-
-	stacktrace := method.Call(nil)[0]
 
 	if stacktrace.Kind() != reflect.Slice {
 		return nil
@@ -189,18 +206,6 @@ type Frame struct {
 	ImageAddr       string `json:"image_addr,omitempty"`
 	Platform        string `json:"platform,omitempty"`
 	StackStart      bool   `json:"stack_start,omitempty"`
-}
-
-// NewFrame assembles a stacktrace frame out of runtime.Frame.
-func NewFrame(f runtime.Frame) Frame {
-	function := f.Function
-	var pkg string
-
-	if function != "" {
-		pkg, function = splitQualifiedFunctionName(function)
-	}
-
-	return newFrame(pkg, function, f.File, f.Line)
 }
 
 // Like filepath.IsAbs() but doesn't care what platform you run this on.

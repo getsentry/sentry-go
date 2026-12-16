@@ -17,15 +17,12 @@ func OutgoingHeaders(ctx context.Context, existing string, withTraceparent bool)
 	}
 	parts := strings.SplitN(trace, "-", 3)
 	baggage = sentry.GetBaggage(ctx)
-	if baggage != "" {
-		dsc, err := sentry.DynamicSamplingContextFromHeader([]byte(baggage))
-		traceID := dsc.Entries["trace_id"]
-		if err != nil || (traceID != "" && !strings.EqualFold(traceID, parts[0])) {
-			baggage = ""
-		}
+	// GetBaggage is the SDK's own encoding, so the trace ID can be read without parsing it.
+	if _, id, ok := strings.Cut(baggage, "sentry-trace_id="); ok && (len(id) < len(parts[0]) || !strings.EqualFold(id[:len(parts[0])], parts[0])) {
+		baggage = ""
 	}
 	if existing != "" {
-		baggage, _ = sentry.MergeBaggage(existing, baggage)
+		baggage, _ = MergeBaggage(existing, baggage)
 	}
 	if withTraceparent {
 		flags := "00"

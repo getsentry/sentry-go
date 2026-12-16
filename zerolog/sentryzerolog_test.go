@@ -66,7 +66,7 @@ func TestParseLogEventUnescapesStrings(t *testing.T) {
 	assert.Equal(t, "line1\nline2 é", ev.Message)
 	require.Len(t, ev.Exception, 1)
 	assert.Equal(t, `strconv.Atoi: parsing "abc": invalid syntax`, ev.Exception[0].Value)
-	assert.Equal(t, `GET "/users"`, ev.Transaction)
+	assert.Equal(t, `GET "/users"`, ev.Tags["transaction"])
 	assert.Equal(t, `C:\tmp\app.log`, ev.Tags["path"])
 	assert.Equal(t, "3", ev.Tags["count"])
 }

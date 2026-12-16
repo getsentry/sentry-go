@@ -13,6 +13,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"github.com/getsentry/sentry-go/internal/debuglog"
+	"github.com/getsentry/sentry-go/internal/util"
 )
 
 const (
@@ -100,13 +101,13 @@ func (h *handler) handle(ctx *fiber.Ctx) error {
 		sentry.WithSpanOrigin(sentry.SpanOriginFiber),
 	}
 
-	transaction := sentry.StartTransaction(
-		requestCtx,
-		fmt.Sprintf("%s %s", r.Method, transactionName),
-		options...,
-	)
+	var transaction *sentry.Span
 	if created {
-		requestCtx = transaction.Context()
+		requestCtx, transaction = sentry.StartSpan(
+			requestCtx,
+			fmt.Sprintf("%s %s", r.Method, transactionName),
+			options...,
+		)
 		transaction.SetData("http.request.method", r.Method)
 		defer func() {
 			// Fiber v2 does not expose whether ctx.Route() originates from a middleware. We keep the
@@ -123,17 +124,16 @@ func (h *handler) handle(ctx *fiber.Ctx) error {
 
 	scope.SetRequest(r)
 	scope.SetRequestBody(bytes.Clone(ctx.Request().Body()))
-	defer h.recoverWithSentry(requestCtx, ctx)
+	defer h.recoverWithSentry(requestCtx)
 
 	return ctx.Next()
 }
 
-func (h *handler) recoverWithSentry(requestCtx context.Context, ctx *fiber.Ctx) {
+func (h *handler) recoverWithSentry(requestCtx context.Context) {
 	if err := recover(); err != nil {
-		requestCtx = context.WithValue(requestCtx, sentry.RequestContextKey, ctx)
 		eventID := sentry.Recover(requestCtx, err)
-		if eventID != nil && h.waitForDelivery {
-			sentry.ClientFromContext(requestCtx).Flush(h.timeout)
+		if eventID != "" && h.waitForDelivery {
+			util.FlushWithTimeout(sentry.ClientFromContext(requestCtx), h.timeout)
 		}
 		if h.repanic {
 			panic(err)

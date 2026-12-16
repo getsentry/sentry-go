@@ -19,19 +19,19 @@ replace (
 )
 
 require (
-	github.com/getsentry/sentry-go v1.0.0-alpha.1
-	github.com/getsentry/sentry-go/echo v1.0.0-alpha.1
-	github.com/getsentry/sentry-go/fasthttp v1.0.0-alpha.1
-	github.com/getsentry/sentry-go/fiber v1.0.0-alpha.1
-	github.com/getsentry/sentry-go/fiberv3 v1.0.0-alpha.1
-	github.com/getsentry/sentry-go/gin v1.0.0-alpha.1
-	github.com/getsentry/sentry-go/grpc v1.0.0-alpha.1
-	github.com/getsentry/sentry-go/iris v1.0.0-alpha.1
-	github.com/getsentry/sentry-go/logrus v1.0.0-alpha.1
-	github.com/getsentry/sentry-go/negroni v1.0.0-alpha.1
-	github.com/getsentry/sentry-go/otel v1.0.0-alpha.1
-	github.com/getsentry/sentry-go/slog v1.0.0-alpha.1
-	github.com/getsentry/sentry-go/zap v1.0.0-alpha.1
+	github.com/getsentry/sentry-go v1.0.0-beta.1
+	github.com/getsentry/sentry-go/echo v1.0.0-beta.1
+	github.com/getsentry/sentry-go/fasthttp v1.0.0-beta.1
+	github.com/getsentry/sentry-go/fiber v1.0.0-beta.1
+	github.com/getsentry/sentry-go/fiberv3 v1.0.0-beta.1
+	github.com/getsentry/sentry-go/gin v1.0.0-beta.1
+	github.com/getsentry/sentry-go/grpc v1.0.0-beta.1
+	github.com/getsentry/sentry-go/iris v1.0.0-beta.1
+	github.com/getsentry/sentry-go/logrus v1.0.0-beta.1
+	github.com/getsentry/sentry-go/negroni v1.0.0-beta.1
+	github.com/getsentry/sentry-go/otel v1.0.0-beta.1
+	github.com/getsentry/sentry-go/slog v1.0.0-beta.1
+	github.com/getsentry/sentry-go/zap v1.0.0-beta.1
 	github.com/gin-gonic/gin v1.9.1
 	github.com/gofiber/fiber/v2 v2.52.14
 	github.com/gofiber/fiber/v3 v3.3.0
@@ -108,11 +108,11 @@ require (
 	go.opentelemetry.io/otel/sdk v1.47.0 // indirect
 	go.uber.org/multierr v1.10.0 // indirect
 	golang.org/x/arch v0.3.0 // indirect
-	golang.org/x/crypto v0.57.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20240404231335-c0f41cb1a7a0 // indirect
-	golang.org/x/net v0.60.0 // indirect
-	golang.org/x/sys v0.48.0 // indirect
-	golang.org/x/text v0.42.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260928230214-8a89bd6388cc // indirect
 	google.golang.org/protobuf v1.36.12 // indirect

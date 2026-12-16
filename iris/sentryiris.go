@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/internal/util"
 	"github.com/kataras/iris/v12"
 )
 
@@ -69,14 +70,14 @@ func (h *handler) handle(ctx iris.Context) {
 
 	currentRoute := ctx.GetCurrentRoute()
 
-	transaction := sentry.StartTransaction(
-		requestCtx,
-		fmt.Sprintf("%s %s", currentRoute.Method(), currentRoute.Path()),
-		options...,
-	)
+	var transaction *sentry.Span
 
 	if created {
-		requestCtx = transaction.Context()
+		requestCtx, transaction = sentry.StartSpan(
+			requestCtx,
+			fmt.Sprintf("%s %s", currentRoute.Method(), currentRoute.Path()),
+			options...,
+		)
 		transaction.SetData("http.request.method", r.Method)
 		defer func() {
 			transaction.SetData("http.response.status_code", ctx.GetStatusCode())
@@ -94,10 +95,10 @@ func (h *handler) handle(ctx iris.Context) {
 
 func (h *handler) recoverWithSentry(r *http.Request) {
 	if err := recover(); err != nil {
-		ctx := context.WithValue(r.Context(), sentry.RequestContextKey, r)
+		ctx := r.Context()
 		eventID := sentry.Recover(ctx, err)
-		if eventID != nil && h.waitForDelivery {
-			sentry.ClientFromContext(ctx).Flush(h.timeout)
+		if eventID != "" && h.waitForDelivery {
+			util.FlushWithTimeout(sentry.ClientFromContext(ctx), h.timeout)
 		}
 		if h.repanic {
 			panic(err)

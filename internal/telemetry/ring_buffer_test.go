@@ -170,42 +170,6 @@ func TestBufferOverflow(t *testing.T) {
 	}
 }
 
-func TestBufferDrain(t *testing.T) {
-	buffer := NewRingBuffer[*testItem](ratelimit.CategoryError, 5, OverflowPolicyDropOldest, 1, 0, nil)
-
-	// Drain empty buffer
-	items := buffer.Drain()
-	if items != nil {
-		t.Error("Expected nil when draining empty buffer")
-	}
-
-	// Add some items
-	for i := 1; i <= 3; i++ {
-		buffer.Offer(&testItem{id: i, data: "item"})
-	}
-
-	// Drain buffer
-	items = buffer.Drain()
-	if len(items) != 3 {
-		t.Errorf("Expected 3 items, got %d", len(items))
-	}
-
-	// Check items are in correct order
-	for i, item := range items {
-		if item.id != i+1 {
-			t.Errorf("Expected item %d, got %d", i+1, item.id)
-		}
-	}
-
-	// Processor should be empty after drain
-	if !buffer.IsEmpty() {
-		t.Error("Expected buffer to be empty after drain")
-	}
-	if buffer.Size() != 0 {
-		t.Errorf("Expected size 0 after drain, got %d", buffer.Size())
-	}
-}
-
 func TestBufferMetrics(t *testing.T) {
 	buffer := NewRingBuffer[*testItem](ratelimit.CategoryError, 2, OverflowPolicyDropOldest, 1, 0, nil)
 
@@ -802,7 +766,7 @@ func TestBufferPollIfReady(t *testing.T) {
 				buffer.mu.Unlock()
 			}
 
-			items := buffer.PollIfReady()
+			items := buffer.PollIfReady(false)
 
 			if len(items) != tt.expectedItems {
 				t.Errorf("Expected %d items, got %d", tt.expectedItems, len(items))

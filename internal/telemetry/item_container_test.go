@@ -18,7 +18,6 @@ func oneDiscard(category ratelimit.Category) DiscardCounts {
 type dummyLog struct{ body string }
 
 func (dummyLog) GetCategory() ratelimit.Category { return ratelimit.CategoryLog }
-func (dummyLog) MakeSerializationSafe()          {}
 func (dummyLog) DiscardCounts() DiscardCounts    { return oneDiscard(ratelimit.CategoryLog) }
 
 type dummyMetric struct {
@@ -28,7 +27,6 @@ type dummyMetric struct {
 }
 
 func (dummyMetric) GetCategory() ratelimit.Category { return ratelimit.CategoryTraceMetric }
-func (dummyMetric) MakeSerializationSafe()          {}
 func (dummyMetric) DiscardCounts() DiscardCounts {
 	return oneDiscard(ratelimit.CategoryTraceMetric)
 }
@@ -39,12 +37,11 @@ type failingMetric struct {
 }
 
 func (failingMetric) GetCategory() ratelimit.Category { return ratelimit.CategoryTraceMetric }
-func (failingMetric) MakeSerializationSafe()          {}
 func (failingMetric) DiscardCounts() DiscardCounts {
 	return oneDiscard(ratelimit.CategoryTraceMetric)
 }
 
-func TestItemContainer_ToEnvelopeItem_And_Getters(t *testing.T) {
+func TestItemContainer_ToEnvelopeItem(t *testing.T) {
 	tests := []struct {
 		name      string
 		category  ratelimit.Category
@@ -93,19 +90,6 @@ func TestItemContainer_ToEnvelopeItem_And_Getters(t *testing.T) {
 			}
 			if len(payload.Items) != tt.wantItems {
 				t.Fatalf("expected %d items, got %d", tt.wantItems, len(payload.Items))
-			}
-
-			if container.GetCategory() != tt.category {
-				t.Fatal("category mismatch")
-			}
-			if container.GetEventID() != "" {
-				t.Fatal("event id should be empty")
-			}
-			if container.GetSdkInfo() != nil {
-				t.Fatal("sdk info should be nil")
-			}
-			if container.GetDynamicSamplingContext() != nil {
-				t.Fatal("dsc should be nil")
 			}
 		})
 	}

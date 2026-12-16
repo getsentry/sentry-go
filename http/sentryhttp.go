@@ -3,13 +3,13 @@
 package sentryhttp
 
 import (
-	"context"
 	"net/http"
 	"time"
 
 	"github.com/getsentry/sentry-go"
 	"github.com/getsentry/sentry-go/internal/httputils"
 	"github.com/getsentry/sentry-go/internal/traceutils"
+	"github.com/getsentry/sentry-go/internal/util"
 )
 
 // The identifier of the HTTP SDK.
@@ -29,6 +29,7 @@ type Options struct {
 	// Use this option if you have other panic handlers or want the default
 	// behavior from Go's http package, as documented in
 	// https://golang.org/pkg/net/http/#Handler.
+	// http.ErrAbortHandler is always re-panicked without being reported to Sentry.
 	Repanic bool
 	// WaitForDelivery indicates, in case of a panic, whether to block the
 	// current goroutine and wait until the panic event has been reported to
@@ -99,13 +100,13 @@ func (h *Handler) handle(handler http.Handler) http.HandlerFunc {
 			sentry.WithSpanOrigin(sentry.SpanOriginStdLib),
 		}
 
-		transaction := sentry.StartTransaction(ctx,
-			traceutils.GetHTTPSpanName(r),
-			options...,
-		)
+		var transaction *sentry.Span
 		rw := httputils.NewWrapResponseWriter(w, r.ProtoMajor)
 		if created {
-			ctx = transaction.Context()
+			ctx, transaction = sentry.StartSpan(ctx,
+				traceutils.GetHTTPSpanName(r),
+				options...,
+			)
 			transaction.SetData("http.request.method", r.Method)
 			defer func() {
 				// r.Pattern is populated by ServeMux after routing, so we
@@ -131,10 +132,14 @@ func (h *Handler) handle(handler http.Handler) http.HandlerFunc {
 
 func (h *Handler) recoverWithSentry(r *http.Request) {
 	if err := recover(); err != nil {
-		ctx := context.WithValue(r.Context(), sentry.RequestContextKey, r)
+		// Preserve net/http's connection abort without reporting an application error.
+		if err == http.ErrAbortHandler {
+			panic(err)
+		}
+		ctx := r.Context()
 		eventID := sentry.Recover(ctx, err)
-		if eventID != nil && h.waitForDelivery {
-			sentry.ClientFromContext(ctx).Flush(h.timeout)
+		if eventID != "" && h.waitForDelivery {
+			util.FlushWithTimeout(sentry.ClientFromContext(ctx), h.timeout)
 		}
 		if h.repanic {
 			panic(err)

@@ -21,13 +21,16 @@ func main() {
 	// Initialize Sentry
 	err := sentry.Init(sentry.ClientOptions{
 		Dsn:              "",
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
+		TracesSampleRate: new(1.0),
 	})
 	if err != nil {
 		log.Fatalf("sentry.Init: %s", err)
 	}
-	defer sentry.Flush(2 * time.Second)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		sentry.Flush(ctx)
+	}()
 
 	// Create a connection to the gRPC server with Sentry interceptors
 	conn, err := grpc.NewClient(
@@ -54,9 +57,8 @@ func main() {
 }
 
 func unaryExample(client examplepb.ExampleServiceClient) {
-	transaction := sentry.StartTransaction(context.Background(), "unaryExample")
+	ctx, transaction := sentry.StartSpan(context.Background(), "unaryExample")
 	defer transaction.Finish()
-	ctx := transaction.Context()
 
 	// Add metadata to the context
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(
@@ -70,7 +72,7 @@ func unaryExample(client examplepb.ExampleServiceClient) {
 	res, err := client.UnaryExample(ctx, req)
 	if err != nil {
 		fmt.Printf("Unary Call Error: %v\n", err)
-		sentry.CaptureException(ctx, err)
+		sentry.CaptureError(ctx, err)
 		return
 	}
 
@@ -78,9 +80,8 @@ func unaryExample(client examplepb.ExampleServiceClient) {
 }
 
 func streamExample(client examplepb.ExampleServiceClient) {
-	transaction := sentry.StartTransaction(context.Background(), "streamExample")
+	ctx, transaction := sentry.StartSpan(context.Background(), "streamExample")
 	defer transaction.Finish()
-	ctx := transaction.Context()
 
 	// Add metadata to the context
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs(
@@ -90,7 +91,7 @@ func streamExample(client examplepb.ExampleServiceClient) {
 	stream, err := client.StreamExample(ctx)
 	if err != nil {
 		fmt.Printf("Failed to establish stream: %v\n", err)
-		sentry.CaptureException(ctx, err)
+		sentry.CaptureError(ctx, err)
 		return
 	}
 
@@ -100,7 +101,7 @@ func streamExample(client examplepb.ExampleServiceClient) {
 		err := stream.Send(&examplepb.ExampleRequest{Message: msg})
 		if err != nil {
 			fmt.Printf("Stream Send Error: %v\n", err)
-			sentry.CaptureException(ctx, err)
+			sentry.CaptureError(ctx, err)
 			return
 		}
 	}
@@ -114,7 +115,7 @@ func streamExample(client examplepb.ExampleServiceClient) {
 		if err != nil {
 			if err != io.EOF {
 				fmt.Printf("Stream Recv Error: %v\n", err)
-				sentry.CaptureException(ctx, err)
+				sentry.CaptureError(ctx, err)
 			}
 			break
 		}

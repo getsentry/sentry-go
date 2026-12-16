@@ -31,7 +31,7 @@ func (s *countingStringer) String() string {
 
 // flushFromContext flushes the client from the given context.
 func flushFromContext(ctx context.Context, timeout time.Duration) {
-	ClientFromContext(ctx).Flush(timeout)
+	testutils.FlushWithTimeout(ClientFromContext(ctx), timeout)
 }
 
 func TestDisabledLoggerDoesNotFormatValues(t *testing.T) {
@@ -50,12 +50,11 @@ func setupMockTransport() (context.Context, *MockTransport) {
 	ctx := context.Background()
 	mockTransport := &MockTransport{}
 	mockClient, _ := NewClient(ClientOptions{
-		Dsn:           testDsn,
-		Transport:     mockTransport,
-		Release:       "v1.2.3",
-		Environment:   "testing",
-		ServerName:    "test-server",
-		EnableTracing: true,
+		Dsn:         testDsn,
+		Transport:   mockTransport,
+		Release:     "v1.2.3",
+		Environment: "testing",
+		ServerName:  "test-server",
 	})
 	mockClient.sdkIdentifier = "sentry.go"
 	mockClient.sdkVersion = "0.10.0"
@@ -67,18 +66,18 @@ func setupMockTransport() (context.Context, *MockTransport) {
 
 func Test_sentryLogger_MethodsWithFormat(t *testing.T) {
 	attrs := map[string]attribute.Value{
-		"sentry.release":              attribute.StringValue("v1.2.3"),
-		"sentry.environment":          attribute.StringValue("testing"),
-		"sentry.server.address":       attribute.StringValue("test-server"),
-		"sentry.sdk.name":             attribute.StringValue("sentry.go"),
-		"sentry.sdk.version":          attribute.StringValue("0.10.0"),
-		"sentry.message.template":     attribute.StringValue("param matching: %v and %v"),
-		"sentry.message.parameters.0": attribute.StringValue("param1"),
-		"sentry.message.parameters.1": attribute.StringValue("param2"),
-		"key.int":                     attribute.Int64Value(42),
-		"key.float":                   attribute.Float64Value(42.2),
-		"key.bool":                    attribute.BoolValue(true),
-		"key.string":                  attribute.StringValue("str"),
+		"sentry.release":             attribute.StringValue("v1.2.3"),
+		"sentry.environment":         attribute.StringValue("testing"),
+		"server.address":             attribute.StringValue("test-server"),
+		"sentry.sdk.name":            attribute.StringValue("sentry.go"),
+		"sentry.sdk.version":         attribute.StringValue("0.10.0"),
+		"sentry.message.template":    attribute.StringValue("param matching: %v and %v"),
+		"sentry.message.parameter.0": attribute.StringValue("param1"),
+		"sentry.message.parameter.1": attribute.StringValue("param2"),
+		"key.int":                    attribute.Int64Value(42),
+		"key.float":                  attribute.Float64Value(42.2),
+		"key.bool":                   attribute.BoolValue(true),
+		"key.string":                 attribute.StringValue("str"),
 	}
 
 	tests := []struct {
@@ -86,7 +85,7 @@ func Test_sentryLogger_MethodsWithFormat(t *testing.T) {
 		logFunc    func(ctx context.Context, l Logger)
 		message    string
 		args       any
-		wantEvents []Event
+		wantEvents []MockLogBatch
 	}{
 		{
 			name: "Trace level",
@@ -94,7 +93,7 @@ func Test_sentryLogger_MethodsWithFormat(t *testing.T) {
 				l.Trace().WithCtx(ctx).Emitf("param matching: %v and %v", "param1", "param2")
 			},
 			message: "param matching: %v and %v",
-			wantEvents: []Event{
+			wantEvents: []MockLogBatch{
 				{
 					Logs: []Log{
 						{
@@ -114,7 +113,7 @@ func Test_sentryLogger_MethodsWithFormat(t *testing.T) {
 				l.Debug().WithCtx(ctx).Emitf("param matching: %v and %v", "param1", "param2")
 			},
 			message: "param matching: %v and %v",
-			wantEvents: []Event{
+			wantEvents: []MockLogBatch{
 				{
 					Logs: []Log{
 						{
@@ -134,7 +133,7 @@ func Test_sentryLogger_MethodsWithFormat(t *testing.T) {
 				l.Info().WithCtx(ctx).Emitf("param matching: %v and %v", "param1", "param2")
 			},
 			message: "param matching: %v and %v",
-			wantEvents: []Event{
+			wantEvents: []MockLogBatch{
 				{
 					Logs: []Log{
 						{
@@ -154,7 +153,7 @@ func Test_sentryLogger_MethodsWithFormat(t *testing.T) {
 				l.Warn().WithCtx(ctx).Emitf("param matching: %v and %v", "param1", "param2")
 			},
 			message: "param matching: %v and %v",
-			wantEvents: []Event{
+			wantEvents: []MockLogBatch{
 				{
 					Logs: []Log{
 						{
@@ -174,13 +173,33 @@ func Test_sentryLogger_MethodsWithFormat(t *testing.T) {
 				l.Error().WithCtx(ctx).Emitf("param matching: %v and %v", "param1", "param2")
 			},
 			message: "param matching: %v and %v",
-			wantEvents: []Event{
+			wantEvents: []MockLogBatch{
 				{
 					Logs: []Log{
 						{
 							TraceID:    TraceIDFromHex(LogTraceID),
 							Level:      LogLevelError,
 							Severity:   LogSeverityError,
+							Body:       "param matching: param1 and param2",
+							Attributes: attrs,
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "Fatal level",
+			logFunc: func(ctx context.Context, l Logger) {
+				l.Fatal().WithCtx(ctx).Emitf("param matching: %v and %v", "param1", "param2")
+			},
+			message: "param matching: %v and %v",
+			wantEvents: []MockLogBatch{
+				{
+					Logs: []Log{
+						{
+							TraceID:    TraceIDFromHex(LogTraceID),
+							Level:      LogLevelFatal,
+							Severity:   LogSeverityFatal,
 							Body:       "param matching: param1 and param2",
 							Attributes: attrs,
 						},
@@ -210,58 +229,29 @@ func Test_sentryLogger_MethodsWithFormat(t *testing.T) {
 				cmp.AllowUnexported(attribute.Value{}),
 			}
 
-			gotEvents := mockTransport.Events()
+			gotEvents := mockTransport.LogBatches()
 			if len(gotEvents) != len(tt.wantEvents) {
 				t.Fatalf("expected %d events, got %d", len(tt.wantEvents), len(gotEvents))
 			}
 			for i, event := range gotEvents {
-				assertEqual(t, event.Type, logEvent.Type)
 				if diff := cmp.Diff(tt.wantEvents[i].Logs, event.Logs, opts); diff != "" {
 					t.Errorf("Log mismatch (-want +got):\n%s", diff)
 				}
 				// pop used mock event
-				mockTransport.events = nil
+				mockTransport.logs = nil
 			}
 		})
 	}
 }
 
-func Test_sentryLogger_Panic(t *testing.T) {
-	t.Run("logger.Panic", func(t *testing.T) {
-		defer func() {
-			if r := recover(); r == nil {
-				t.Errorf("expected panic, but code did not panic")
-			} else {
-				t.Logf("recovered panic: %v", r)
-			}
-		}()
-		ctx, _ := setupMockTransport()
-		l := NewLogger(ctx)
-		l.Panic().Emit("panic message") // This should panic
-	})
-
-	t.Run("logger.Panicf", func(t *testing.T) {
-		defer func() {
-			if r := recover(); r == nil {
-				t.Errorf("expected panic, but code did not panic")
-			} else {
-				t.Logf("recovered panic: %v", r)
-			}
-		}()
-		ctx, _ := setupMockTransport()
-		l := NewLogger(ctx)
-		l.Panic().Emitf("panic message") // This should panic
-	})
-}
-
 func Test_sentryLogger_Write(t *testing.T) {
 	msg := []byte("message from writer\n")
 	attrs := map[string]attribute.Value{
-		"sentry.release":        attribute.StringValue("v1.2.3"),
-		"sentry.environment":    attribute.StringValue("testing"),
-		"sentry.server.address": attribute.StringValue("test-server"),
-		"sentry.sdk.name":       attribute.StringValue("sentry.go"),
-		"sentry.sdk.version":    attribute.StringValue("0.10.0"),
+		"sentry.release":     attribute.StringValue("v1.2.3"),
+		"sentry.environment": attribute.StringValue("testing"),
+		"server.address":     attribute.StringValue("test-server"),
+		"sentry.sdk.name":    attribute.StringValue("sentry.go"),
+		"sentry.sdk.version": attribute.StringValue("0.10.0"),
 	}
 	wantLogs := []Log{
 		{
@@ -285,12 +275,11 @@ func Test_sentryLogger_Write(t *testing.T) {
 	}
 	flushFromContext(ctx, testutils.FlushTimeout())
 
-	gotEvents := mockTransport.Events()
+	gotEvents := mockTransport.LogBatches()
 	if len(gotEvents) != 1 {
 		t.Fatalf("expected 1 event, got %d", len(gotEvents))
 	}
 	event := gotEvents[0]
-	assertEqual(t, event.Type, logEvent.Type)
 
 	opts := cmp.Options{
 		cmpopts.IgnoreFields(Log{}, "Timestamp"),
@@ -347,7 +336,7 @@ func Test_sentryLogger_EmitPreservesLiteralPercent(t *testing.T) {
 			tt.logFunc(t, ctx, l)
 			flushFromContext(ctx, testutils.FlushTimeout())
 
-			gotEvents := mockTransport.Events()
+			gotEvents := mockTransport.LogBatches()
 			if len(gotEvents) != 1 {
 				t.Fatalf("expected 1 event, got %d", len(gotEvents))
 			}
@@ -372,7 +361,7 @@ func Test_sentryLogger_FlushAttributesAfterSend(t *testing.T) {
 	l.Warn().WithCtx(ctx).Emit(msg)
 	flushFromContext(ctx, testutils.FlushTimeout())
 
-	gotEvents := mockTransport.Events()
+	gotEvents := mockTransport.LogBatches()
 	if len(gotEvents) != 1 {
 		t.Fatalf("expected 1 event, got %d", len(gotEvents))
 	}
@@ -402,7 +391,7 @@ func TestSentryLogger_LogEntryAttributes(t *testing.T) {
 
 	flushFromContext(ctx, testutils.FlushTimeout())
 
-	gotEvents := mockTransport.Events()
+	gotEvents := mockTransport.LogBatches()
 	if len(gotEvents) != 1 {
 		t.Fatalf("expected 1 event, got %d", len(gotEvents))
 	}
@@ -438,7 +427,7 @@ func Test_sentryLogger_AttributePrecedence(t *testing.T) {
 
 	flushFromContext(ctx, testutils.FlushTimeout())
 
-	events := mockTransport.Events()
+	events := mockTransport.LogBatches()
 	if len(events) != 1 {
 		t.Fatalf("expected 1 event, got %d", len(events))
 	}
@@ -493,7 +482,7 @@ func Test_batchLogger_FlushMultipleTimes(t *testing.T) {
 
 	flushFromContext(ctx, testutils.FlushTimeout())
 
-	events := mockTransport.Events()
+	events := mockTransport.LogBatches()
 	if len(events) != 1 {
 		t.Logf("Got %d events instead of 1", len(events))
 		for i, event := range events {
@@ -505,14 +494,14 @@ func Test_batchLogger_FlushMultipleTimes(t *testing.T) {
 		t.Fatalf("expected 5 logs in first batch, got %d", len(events[0].Logs))
 	}
 
-	mockTransport.events = nil
+	mockTransport.logs = nil
 
 	for range 3 {
 		l.Info().Emit("test")
 	}
 
 	flushFromContext(ctx, testutils.FlushTimeout())
-	events = mockTransport.Events()
+	events = mockTransport.LogBatches()
 	if len(events) != 1 {
 		t.Fatalf("expected 1 event after second flush, got %d", len(events))
 	}
@@ -520,10 +509,10 @@ func Test_batchLogger_FlushMultipleTimes(t *testing.T) {
 		t.Fatalf("expected 3 logs in second batch, got %d", len(events[0].Logs))
 	}
 
-	mockTransport.events = nil
+	mockTransport.logs = nil
 
 	flushFromContext(ctx, testutils.FlushTimeout())
-	events = mockTransport.Events()
+	events = mockTransport.LogBatches()
 	if len(events) != 0 {
 		t.Fatalf("expected 0 events after third flush with no logs, got %d", len(events))
 	}
@@ -544,7 +533,7 @@ func Test_batchLogger_Shutdown(t *testing.T) {
 
 	mockClient.Close()
 
-	events := mockTransport.Events()
+	events := mockTransport.LogBatches()
 	if len(events) != 1 {
 		t.Fatalf("expected 1 event after shutdown, got %d", len(events))
 	}
@@ -552,19 +541,19 @@ func Test_batchLogger_Shutdown(t *testing.T) {
 		t.Fatalf("expected 3 logs in shutdown batch, got %d", len(events[0].Logs))
 	}
 
-	mockTransport.events = nil
+	mockTransport.logs = nil
 
 	// Test that shutdown can be called multiple times safely
 	mockClient.Close()
 	mockClient.Close()
 
-	events = mockTransport.Events()
+	events = mockTransport.LogBatches()
 	if len(events) != 0 {
 		t.Fatalf("expected 0 events after multiple shutdowns, got %d", len(events))
 	}
 
 	flushFromContext(ctx, testutils.FlushTimeout())
-	events = mockTransport.Events()
+	events = mockTransport.LogBatches()
 	if len(events) != 0 {
 		t.Fatalf("expected 0 events after flush on shutdown logger, got %d", len(events))
 	}
@@ -578,7 +567,7 @@ func Test_Logger_ExceedBatchSize(t *testing.T) {
 	}
 
 	assert.Eventually(t, func() bool {
-		events := mockTransport.Events()
+		events := mockTransport.LogBatches()
 		return len(events) == 1 && len(events[0].Logs) == 100
 	}, testutils.FlushTimeout(), time.Millisecond, "expected one batch with 100 logs")
 }
@@ -623,12 +612,11 @@ func Test_sentryLogger_UserAttributes(t *testing.T) {
 	ctx := context.Background()
 	mockTransport := &MockTransport{}
 	mockClient, _ := NewClient(ClientOptions{
-		Dsn:           testDsn,
-		Transport:     mockTransport,
-		Release:       "v1.2.3",
-		Environment:   "testing",
-		ServerName:    "test-server",
-		EnableTracing: true,
+		Dsn:         testDsn,
+		Transport:   mockTransport,
+		Release:     "v1.2.3",
+		Environment: "testing",
+		ServerName:  "test-server",
 	})
 	mockClient.sdkIdentifier = "sentry.go"
 	mockClient.sdkVersion = "0.10.0"
@@ -645,7 +633,7 @@ func Test_sentryLogger_UserAttributes(t *testing.T) {
 	l.Info().Emit("test message with PII")
 	flushFromContext(ctx, testutils.FlushTimeout())
 
-	events := mockTransport.Events()
+	events := mockTransport.LogBatches()
 	if len(events) != 1 {
 		t.Fatalf("expected 1 event, got %d", len(events))
 	}
@@ -685,14 +673,14 @@ func TestSentryLogger_ScopeSetAttributesNoLeak(t *testing.T) {
 		attribute.String("key.string", "str"),
 		attribute.Bool("key.bool", true),
 	)
-	txn := StartTransaction(scopedCtx, "test-transaction")
+	txnCtx, txn := StartSpan(scopedCtx, "test-transaction")
 	defer txn.Finish()
 
 	loggerOutsideScope := NewLogger(ctx)
 	loggerOutsideScope.Info().Emit("message without attrs")
 	flushFromContext(ctx, testutils.FlushTimeout())
 
-	eventsBeforeScope := mockTransport.Events()
+	eventsBeforeScope := mockTransport.LogBatches()
 	if len(eventsBeforeScope) != 1 {
 		t.Fatalf("expected 1 event before scope attrs, got %d", len(eventsBeforeScope))
 	}
@@ -703,13 +691,13 @@ func TestSentryLogger_ScopeSetAttributesNoLeak(t *testing.T) {
 	assert.NotContains(t, logsBeforeScope[0].Attributes, "key.bool")
 	assert.NotContains(t, logsBeforeScope[0].Attributes, "key.string")
 
-	mockTransport.events = nil
+	mockTransport.logs = nil
 
-	logger := NewLogger(txn.Context())
-	logger.Info().WithCtx(txn.Context()).Emit("message with attrs")
+	logger := NewLogger(txnCtx)
+	logger.Info().WithCtx(txnCtx).Emit("message with attrs")
 	flushFromContext(ctx, testutils.FlushTimeout())
 
-	eventsAfterScope := mockTransport.Events()
+	eventsAfterScope := mockTransport.LogBatches()
 	if len(eventsAfterScope) != 1 {
 		t.Fatalf("expected 1 event after scope attrs, got %d", len(eventsAfterScope))
 	}

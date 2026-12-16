@@ -2,7 +2,6 @@ package sentry
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -216,11 +215,10 @@ func TestHTTPTransport_SendEnvelope(t *testing.T) {
 		recorder := report.NewAggregator()
 		transport := &HTTPTransport{
 			httpSender: &httpSender{
-				limits:    make(ratelimit.Map),
-				dsn:       dsn,
-				transport: &http.Transport{},
-				client:    &http.Client{Timeout: defaultTimeout},
-				recorder:  recorder,
+				limits:   make(ratelimit.Map),
+				dsn:      dsn,
+				client:   &http.Client{Timeout: defaultTimeout},
+				recorder: recorder,
 			},
 			BufferSize: 2,
 			Timeout:    defaultTimeout,
@@ -290,7 +288,7 @@ func TestHTTPTransport_SendEnvelope(t *testing.T) {
 	})
 }
 
-func TestHTTPTransport_FlushWithContext(t *testing.T) {
+func TestHTTPTransport_Flush(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
@@ -306,8 +304,8 @@ func TestHTTPTransport_FlushWithContext(t *testing.T) {
 		_ = transport.SendEnvelope(context.Background(), testEnvelope(protocol.EnvelopeItemTypeEvent))
 
 		ctx := context.Background()
-		if !transport.FlushWithContext(ctx) {
-			t.Error("FlushWithContext should succeed")
+		if !transport.Flush(ctx) {
+			t.Error("Flush should succeed")
 		}
 	})
 
@@ -333,8 +331,8 @@ func TestHTTPTransport_FlushWithContext(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 		defer cancel()
 
-		if transport.FlushWithContext(ctx) {
-			t.Error("FlushWithContext should timeout")
+		if transport.Flush(ctx) {
+			t.Error("Flush should timeout")
 		}
 	})
 
@@ -343,8 +341,8 @@ func TestHTTPTransport_FlushWithContext(t *testing.T) {
 		transport.Configure(ClientOptions{Dsn: "https://key@sentry.io/123"})
 		transport.Close()
 
-		if transport.FlushWithContext(context.Background()) {
-			t.Error("FlushWithContext should fail for a closed transport")
+		if transport.Flush(context.Background()) {
+			t.Error("Flush should fail for a closed transport")
 		}
 	})
 }
@@ -421,8 +419,8 @@ func TestHTTPTransportDeadlines(t *testing.T) {
 			if elapsed := time.Since(start); elapsed != time.Second {
 				t.Errorf("request took %v, want %v", elapsed, time.Second)
 			}
-			if transport.FlushWithContext(ctx) {
-				t.Error("FlushWithContext should fail after the send reached the deadline")
+			if transport.Flush(ctx) {
+				t.Error("Flush should fail after the send reached the deadline")
 			}
 		})
 	})
@@ -456,8 +454,8 @@ func TestHTTPTransportDeadlines(t *testing.T) {
 			transport.Configure(options)
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			if transport.FlushWithContext(ctx) {
-				t.Error("FlushWithContext should fail for a canceled context")
+			if transport.Flush(ctx) {
+				t.Error("Flush should fail for a canceled context")
 			}
 			_ = transport.SendEnvelope(context.Background(), testEnvelope(protocol.EnvelopeItemTypeEvent))
 			if testutils.FlushWithTimeout(transport, time.Second) {
@@ -541,7 +539,7 @@ func TestHTTPSyncTransport_SendEnvelope(t *testing.T) {
 			{Reason: report.ReasonBeforeSend, Category: ratelimit.CategoryError, Quantity: 2},
 		}}
 		pending, _ := clientReport.ToEnvelopeItem()
-		metrics := telemetry.NewItemContainer(ratelimit.CategoryTraceMetric, []telemetry.Item{&Metric{}, &Metric{}, &Metric{}})
+		metrics := telemetry.NewItemContainer(ratelimit.CategoryTraceMetric, []telemetry.Item{metricItem{&Metric{}}, metricItem{&Metric{}}, metricItem{&Metric{}}})
 		backoff := func(category ratelimit.Category) outcomeKey {
 			return outcomeKey{Reason: report.ReasonRateLimitBackoff, Category: category}
 		}
@@ -552,14 +550,14 @@ func TestHTTPSyncTransport_SendEnvelope(t *testing.T) {
 			discard  telemetry.Discard
 			want     map[outcomeKey]uint64 // nil when the envelope is sent
 		}{
-			{"event", testEnvelope(protocol.EnvelopeItemTypeEvent), telemetry.Discard{Counts: (&Event{}).DiscardCounts()},
+			{"event", testEnvelope(protocol.EnvelopeItemTypeEvent), telemetry.Discard{Counts: (&Event{}).discardCounts()},
 				map[outcomeKey]uint64{backoff(ratelimit.CategoryError): 1}},
-			{"transaction", testEnvelope(protocol.EnvelopeItemTypeTransaction), telemetry.Discard{Counts: (&Event{Type: transactionType}).DiscardCounts()},
+			{"transaction", testEnvelope(protocol.EnvelopeItemTypeTransaction), telemetry.Discard{Counts: (&Transaction{}).discardCounts()},
 				map[outcomeKey]uint64{backoff(ratelimit.CategoryTransaction): 1, backoff(ratelimit.CategorySpan): 1}},
 			{"trace metric", protocol.NewEnvelope(&protocol.EnvelopeHeader{}, protocol.NewTraceMetricItem(3, []byte(`{"items":[]}`))), telemetry.Discard{Counts: metrics.DiscardCounts()},
 				map[outcomeKey]uint64{backoff(ratelimit.CategoryTraceMetric): 3, backoff(ratelimit.CategoryTraceMetricByte): 3}},
 			{"client report before event", protocol.NewEnvelope(&protocol.EnvelopeHeader{}, pending, testEnvelope(protocol.EnvelopeItemTypeEvent).Items[0]),
-				telemetry.Discard{Counts: (&Event{}).DiscardCounts(), Report: clientReport},
+				telemetry.Discard{Counts: (&Event{}).discardCounts(), Report: clientReport},
 				map[outcomeKey]uint64{backoff(ratelimit.CategoryError): 1, {Reason: report.ReasonBeforeSend, Category: ratelimit.CategoryError}: 2}},
 			{"check-in", testEnvelope(protocol.EnvelopeItemTypeCheckIn), telemetry.Discard{}, nil},
 		}
@@ -594,11 +592,11 @@ func TestHTTPSyncTransport_SendEnvelope(t *testing.T) {
 			recorder := report.NewAggregator()
 			transport := NewHTTPSyncTransport()
 			transport.Configure(ClientOptions{
-				Dsn: "https://key@sentry.io/123", recorder: recorder, HTTPTransport: tt.roundTrip,
+				Dsn: "https://key@sentry.io/123", recorder: recorder, HTTPClient: &http.Client{Transport: tt.roundTrip},
 			})
 
 			// The transport records losses of accepted envelopes itself.
-			ctx := telemetry.WithDiscard(context.Background(), telemetry.Discard{Counts: (&Event{}).DiscardCounts()})
+			ctx := telemetry.WithDiscard(context.Background(), telemetry.Discard{Counts: (&Event{}).discardCounts()})
 			if err := transport.SendEnvelope(ctx, testEnvelope(protocol.EnvelopeItemTypeEvent)); err != nil {
 				t.Errorf("%s: should not return error, got %v", tt.name, err)
 			}
@@ -614,14 +612,14 @@ func TestHTTPSyncTransport_Flush(t *testing.T) {
 	transport := NewHTTPSyncTransport()
 	transport.Configure(ClientOptions{})
 
-	if !transport.FlushWithContext(context.Background()) {
-		t.Error("FlushWithContext should succeed for a live context")
+	if !transport.Flush(context.Background()) {
+		t.Error("Flush should succeed for a live context")
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if transport.FlushWithContext(ctx) {
-		t.Error("FlushWithContext should fail for a canceled context")
+	if transport.Flush(ctx) {
+		t.Error("Flush should fail for a canceled context")
 	}
 }
 
@@ -671,16 +669,16 @@ func TestKeepAlive(t *testing.T) {
 			if tt.async {
 				asyncTransport := NewHTTPTransport()
 				asyncTransport.Configure(ClientOptions{
-					Dsn:           dsn,
-					HTTPTransport: rt,
+					Dsn:        dsn,
+					HTTPClient: &http.Client{Transport: rt},
 				})
 				defer asyncTransport.Close()
 				transport = asyncTransport
 			} else {
 				transport = NewHTTPSyncTransport()
 				transport.Configure(ClientOptions{
-					Dsn:           dsn,
-					HTTPTransport: rt,
+					Dsn:        dsn,
+					HTTPClient: &http.Client{Transport: rt},
 				})
 			}
 
@@ -772,93 +770,6 @@ func TestTransportConfiguration(t *testing.T) {
 		async    bool
 		validate func(*testing.T, any)
 	}{
-		{
-			name: "HTTPProxy",
-			options: ClientOptions{
-				Dsn:       "https://key@sentry.io/123",
-				HTTPProxy: "http://proxy:8080",
-			},
-			async: true,
-			validate: func(t *testing.T, tr any) {
-				transport := tr.(*HTTPTransport)
-				httpTransport, ok := transport.transport.(*http.Transport)
-				if !ok {
-					t.Fatal("expected *http.Transport")
-				}
-				if httpTransport.Proxy == nil {
-					t.Fatal("expected proxy function")
-				}
-
-				req, _ := http.NewRequest("GET", "https://example.com", nil)
-				proxyURL, err := httpTransport.Proxy(req)
-				if err != nil {
-					t.Fatalf("Proxy function error: %v", err)
-				}
-				if proxyURL == nil || proxyURL.String() != "http://proxy:8080" {
-					t.Errorf("expected proxy URL 'http://proxy:8080', got %v", proxyURL)
-				}
-			},
-		},
-		{
-			name: "HTTPSProxy",
-			options: ClientOptions{
-				Dsn:        "https://key@sentry.io/123",
-				HTTPSProxy: "https://secure-proxy:8443",
-			},
-			async: true,
-			validate: func(t *testing.T, tr any) {
-				transport := tr.(*HTTPTransport)
-				httpTransport, ok := transport.transport.(*http.Transport)
-				if !ok {
-					t.Fatal("expected *http.Transport")
-				}
-
-				req, _ := http.NewRequest("GET", "https://example.com", nil)
-				proxyURL, err := httpTransport.Proxy(req)
-				if err != nil {
-					t.Fatalf("Proxy function error: %v", err)
-				}
-				if proxyURL == nil || proxyURL.String() != "https://secure-proxy:8443" {
-					t.Errorf("expected proxy URL 'https://secure-proxy:8443', got %v", proxyURL)
-				}
-			},
-		},
-		{
-			name: "CustomHTTPTransport",
-			options: ClientOptions{
-				Dsn:           "https://key@sentry.io/123",
-				HTTPTransport: &http.Transport{},
-				HTTPProxy:     "http://proxy:8080",
-			},
-			async: true,
-			validate: func(t *testing.T, tr any) {
-				transport := tr.(*HTTPTransport)
-				if transport.transport.(*http.Transport).Proxy != nil {
-					t.Error("custom transport should not have proxy from options")
-				}
-			},
-		},
-		{
-			name: "CaCerts",
-			options: ClientOptions{
-				Dsn:     "https://key@sentry.io/123",
-				CaCerts: x509.NewCertPool(),
-			},
-			async: false,
-			validate: func(t *testing.T, tr any) {
-				transport := tr.(*HTTPSyncTransport)
-				httpTransport, ok := transport.transport.(*http.Transport)
-				if !ok {
-					t.Fatal("expected *http.Transport")
-				}
-				if httpTransport.TLSClientConfig == nil {
-					t.Fatal("expected TLS config")
-				}
-				if httpTransport.TLSClientConfig.RootCAs == nil {
-					t.Error("expected custom certificate pool")
-				}
-			},
-		},
 		{
 			name: "HTTPTransport defaults",
 			options: ClientOptions{

@@ -3,11 +3,9 @@ package sentry
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"sync"
 	"time"
 
@@ -44,39 +42,12 @@ type Transport interface {
 	// A nil error does not guarantee delivery. Implementations must return
 	// promptly once ctx is done.
 	SendEnvelope(ctx context.Context, envelope *protocol.Envelope) error
-	// FlushWithContext waits for pending delivery attempts until ctx is canceled.
+	// Flush waits for pending delivery attempts until ctx is canceled.
 	// It must return false if ctx is done before they complete, including
 	// attempts that SendEnvelope made inline with the same ctx.
-	FlushWithContext(ctx context.Context) bool
+	Flush(ctx context.Context) bool
 	// Close releases transport resources.
 	Close()
-}
-
-func getProxyConfig(httpProxy, httpsProxy string) func(*http.Request) (*url.URL, error) {
-	if len(httpsProxy) > 0 {
-		return func(*http.Request) (*url.URL, error) {
-			return url.Parse(httpsProxy)
-		}
-	}
-
-	if len(httpProxy) > 0 {
-		return func(*http.Request) (*url.URL, error) {
-			return url.Parse(httpProxy)
-		}
-	}
-
-	return http.ProxyFromEnvironment
-}
-
-func getTLSConfig(options ClientOptions) *tls.Config {
-	if options.CaCerts != nil {
-		return &tls.Config{
-			RootCAs:    options.CaCerts,
-			MinVersion: tls.VersionTLS12,
-		}
-	}
-
-	return nil
 }
 
 func getSentryRequestFromEnvelope(ctx context.Context, dsn *protocol.Dsn, envelope *protocol.Envelope) (r *http.Request, err error) {
@@ -168,10 +139,9 @@ func validEnvelope(envelope *protocol.Envelope) bool {
 
 // httpSender holds the delivery state shared by HTTPSyncTransport and HTTPTransport.
 type httpSender struct {
-	dsn       *protocol.Dsn
-	client    *http.Client
-	transport http.RoundTripper
-	recorder  *report.Aggregator
+	dsn      *protocol.Dsn
+	client   *http.Client
+	recorder *report.Aggregator
 
 	mu     sync.RWMutex
 	limits ratelimit.Map
@@ -184,20 +154,15 @@ func newHTTPSender(dsn *protocol.Dsn, options ClientOptions, timeout time.Durati
 		recorder: options.recorder,
 	}
 
-	if options.HTTPTransport != nil {
-		sender.transport = options.HTTPTransport
-	} else {
-		sender.transport = &http.Transport{
-			Proxy:           getProxyConfig(options.HTTPProxy, options.HTTPSProxy),
-			TLSClientConfig: getTLSConfig(options),
-		}
-	}
-
 	if options.HTTPClient != nil {
 		sender.client = options.HTTPClient
 	} else {
+		transport := options.httpTransport
+		if transport == nil {
+			transport = &http.Transport{Proxy: http.ProxyFromEnvironment}
+		}
 		sender.client = &http.Client{
-			Transport: sender.transport,
+			Transport: transport,
 			Timeout:   timeout,
 		}
 	}
@@ -274,11 +239,11 @@ func (t *HTTPSyncTransport) SendEnvelope(ctx context.Context, envelope *protocol
 	return nil
 }
 
-// FlushWithContext reports whether ctx is still live.
+// Flush reports whether ctx is still live.
 //
 // Sends block on the sync transport, so when ctx deadline is reached, it
 // indicates that Flush did not succeed.
-func (t *HTTPSyncTransport) FlushWithContext(ctx context.Context) bool {
+func (t *HTTPSyncTransport) Flush(ctx context.Context) bool {
 	return ctx.Err() == nil
 }
 
@@ -390,7 +355,7 @@ func (t *HTTPTransport) SendEnvelope(ctx context.Context, envelope *protocol.Env
 	}
 }
 
-func (t *HTTPTransport) FlushWithContext(ctx context.Context) bool {
+func (t *HTTPTransport) Flush(ctx context.Context) bool {
 	if t.httpSender == nil || t.dsn == nil {
 		return true
 	}
@@ -529,26 +494,26 @@ func (s *httpSender) isRateLimited(category ratelimit.Category) bool {
 	return limited
 }
 
-// NoopTransport is a transport implementation that drops all events.
+// noopTransport is a transport implementation that drops all events.
 // Used internally when an empty or invalid DSN is provided.
-type NoopTransport struct{}
+type noopTransport struct{}
 
-func NewNoopTransport() *NoopTransport {
-	debuglog.Println("Transport initialized with invalid DSN. Using NoopTransport. No events will be delivered.")
-	return &NoopTransport{}
+func newNoopTransport() *noopTransport {
+	debuglog.Println("Transport initialized with invalid DSN. Using a no-op transport. No events will be delivered.")
+	return &noopTransport{}
 }
 
-func (t *NoopTransport) Configure(_ ClientOptions) {}
+func (t *noopTransport) Configure(_ ClientOptions) {}
 
-func (t *NoopTransport) SendEnvelope(_ context.Context, _ *protocol.Envelope) error {
-	debuglog.Println("Envelope dropped due to NoopTransport usage.")
+func (t *noopTransport) SendEnvelope(_ context.Context, _ *protocol.Envelope) error {
+	debuglog.Println("Envelope dropped by the no-op transport.")
 	return nil
 }
 
-func (t *NoopTransport) FlushWithContext(_ context.Context) bool {
+func (t *noopTransport) Flush(_ context.Context) bool {
 	return true
 }
 
-func (t *NoopTransport) Close() {
+func (t *noopTransport) Close() {
 	// Nothing to close
 }

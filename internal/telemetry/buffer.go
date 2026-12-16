@@ -10,8 +10,8 @@ type Buffer[T any] interface {
 	Offer(item T) bool
 	Poll() (T, bool)
 	PollBatch(maxItems int) []T
-	PollIfReady() []T
-	Drain() []T
+	// PollIfReady returns the next batch once the buffer is ready to flush, or right away with force.
+	PollIfReady(force bool) []T
 	Peek() (T, bool)
 
 	// State queries

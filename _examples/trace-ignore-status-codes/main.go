@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
@@ -15,8 +16,7 @@ func main() {
 	err := sentry.Init(sentry.ClientOptions{
 		Dsn:              "", // Replace with your DSN
 		Debug:            true,
-		EnableTracing:    true,
-		TracesSampleRate: 1.0,
+		TracesSampleRate: new(1.0),
 		// Configure which HTTP status codes should not be traced
 		// Each element can be a single code {code} or a range {min, max}
 		TraceIgnoreStatusCodes: [][]int{{404}, {500, 599}}, // Ignore 404 and server errors 500-599
@@ -25,7 +25,11 @@ func main() {
 		log.Fatalf("sentry.Init: %s", err)
 	}
 
-	defer sentry.Flush(2 * time.Second)
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		sentry.Flush(ctx)
+	}()
 
 	// Create a Sentry-instrumented HTTP handler
 	sentryHandler := sentryhttp.New(sentryhttp.Options{})
