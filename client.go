@@ -45,6 +45,10 @@ const (
 	defaultMaxBreadcrumbs = 100
 )
 
+// defaultTraceIgnoreStatusCodes is the default of the TraceIgnoreStatusCodes option.
+// See https://develop.sentry.dev/sdk/telemetry/traces/#traceignorestatuscodes
+var defaultTraceIgnoreStatusCodes = [][]int{{301, 303}, {305, 399}, {401, 404}}
+
 // hostname is the host name reported by the kernel. It is precomputed once to
 // avoid syscalls when capturing events.
 //
@@ -210,10 +214,10 @@ type ClientOptions struct {
 	//   [][]int{{404}, {500}}                   // ignore status codes 404 and 500
 	//   [][]int{{404}, {400, 405}, {500, 599}}  // ignore 404, range 400-405, and range 500-599
 	//
-	// By default, this ignores 404 status codes.
+	// By default, this ignores the status codes 301-303, 305-399 and 401-404.
 	//
 	// IMPORTANT: to not ignore any status codes, the option should be an empty slice and not nil. The nil option is
-	// used for defaulting to 404 ignores.
+	// used for the default ignores.
 	TraceIgnoreStatusCodes [][]int
 
 	// recorder carries the client's loss accounting into the built-in transports.
@@ -297,7 +301,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 	}
 
 	if options.TraceIgnoreStatusCodes == nil {
-		options.TraceIgnoreStatusCodes = [][]int{{404}}
+		options.TraceIgnoreStatusCodes = defaultTraceIgnoreStatusCodes
 	}
 
 	resolvedDataCollection := snapshotDataCollection(options.DataCollection)
@@ -360,7 +364,7 @@ var noopClient = &Client{
 	options: ClientOptions{
 		MaxErrorDepth:          maxErrorDepth,
 		MaxSpans:               defaultMaxSpans,
-		TraceIgnoreStatusCodes: [][]int{{404}},
+		TraceIgnoreStatusCodes: defaultTraceIgnoreStatusCodes,
 		DataCollection:         &DataCollection{},
 	},
 	sdkIdentifier: sdkIdentifier,

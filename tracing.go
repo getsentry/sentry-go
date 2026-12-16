@@ -431,13 +431,14 @@ func (s *Span) doFinish() {
 	if !client.IsEnabled() || !client.options.tracingEnabled() {
 		return
 	}
-	if s.shouldIgnoreStatusCode(client) {
-		return
-	}
-
 	if !s.Sampled.Bool() {
 		children := s.recorder.children()
 		transactionDiscardCounts(uint64(len(children))).Record(client.reports, report.ReasonSampleRate)
+		return
+	}
+	if s.shouldIgnoreStatusCode(client) {
+		children := s.recorder.children()
+		transactionDiscardCounts(uint64(len(children))).Record(client.reports, report.ReasonEventProcessor)
 		return
 	}
 	dsc := s.dynamicSamplingContextForPropagation()

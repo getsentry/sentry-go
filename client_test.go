@@ -1263,6 +1263,15 @@ func TestTraceIgnoreStatusCodes(t *testing.T) {
 			ignoreStatusCodes: nil,
 			expectDrop:        true,
 		},
+		"Default keeps 300": {statusCode: 300, expectDrop: false},
+		"Default drops 301": {statusCode: 301, expectDrop: true},
+		"Default drops 303": {statusCode: 303, expectDrop: true},
+		"Default keeps 304": {statusCode: 304, expectDrop: false},
+		"Default drops 305": {statusCode: 305, expectDrop: true},
+		"Default drops 399": {statusCode: 399, expectDrop: true},
+		"Default keeps 400": {statusCode: 400, expectDrop: false},
+		"Default drops 401": {statusCode: 401, expectDrop: true},
+		"Default keeps 405": {statusCode: 405, expectDrop: false},
 		"Specify No ignored codes": {
 			statusCode:        404,
 			ignoreStatusCodes: [][]int{},
@@ -1372,6 +1381,16 @@ func TestTraceIgnoreStatusCodes(t *testing.T) {
 					t.Errorf("expected transaction with status code %d not to be dropped", tt.statusCode)
 				}
 			}
+			var wantOutcomes map[outcomeKey]uint64
+			if tt.expectDrop {
+				wantOutcomes = map[outcomeKey]uint64{
+					{Reason: report.ReasonEventProcessor, Category: ratelimit.CategoryTransaction}: 1,
+					{Reason: report.ReasonEventProcessor, Category: ratelimit.CategorySpan}:        2,
+				}
+			}
+			if diff := cmp.Diff(wantOutcomes, takeOutcomes(ClientFromContext(ctx).reports), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("client report mismatch (-want +got):\n%s", diff)
+			}
 			if firstExportAfterFinish {
 				require.Equal(t, SampledFalse, transaction.Sampled)
 				require.NotEmpty(t, CaptureMessage(transactionCtx, "after finish"))
@@ -1382,6 +1401,21 @@ func TestTraceIgnoreStatusCodes(t *testing.T) {
 				require.Equal(t, dsc.Entries, transport.Events()[0].sdkMetaData.dsc.Entries)
 			}
 		})
+	}
+}
+
+func TestTraceIgnoreStatusCodesUnsampled(t *testing.T) {
+	ctx := NewTestContext(ClientOptions{TracesSampleRate: new(0.0)})
+	_, transaction := StartSpan(ctx, "test")
+	transaction.SetData("http.response.status_code", 404)
+	transaction.Finish()
+
+	want := map[outcomeKey]uint64{
+		{Reason: report.ReasonSampleRate, Category: ratelimit.CategoryTransaction}: 1,
+		{Reason: report.ReasonSampleRate, Category: ratelimit.CategorySpan}:        1,
+	}
+	if diff := cmp.Diff(want, takeOutcomes(ClientFromContext(ctx).reports)); diff != "" {
+		t.Errorf("client report mismatch (-want +got):\n%s", diff)
 	}
 }
 
