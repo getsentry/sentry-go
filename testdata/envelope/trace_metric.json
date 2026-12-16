@@ -38,6 +38,10 @@
                 "type": "string",
                 "value": "test"
               },
+              "sentry.is_localhost": {
+                "type": "boolean",
+                "value": false
+              },
               "sentry.release": {
                 "type": "string",
                 "value": "app@1.0.0"
