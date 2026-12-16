@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"runtime"
+	"runtime/debug"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -325,87 +326,40 @@ func Test_cleanupFunctionNamePrefix(t *testing.T) {
 }
 
 func TestSetInAppFrameTrimpath(t *testing.T) {
-	origGoRoot := goRoot
-	t.Cleanup(func() {
-		goRoot = origGoRoot
-	})
+	t.Parallel()
+
+	modules := readInAppModules(&debug.BuildInfo{
+		Main: debug.Module{Path: "example.com/app", Version: "v1.0.0"},
+		Deps: []*debug.Module{
+			{Path: "example.com/app/plugin", Version: "v1.0.0"},
+			{Path: "example.com/workspace.v2", Version: "(devel)"},
+			{Path: "example.net/local", Version: "v1.0.0", Replace: &debug.Module{Path: "../local", Version: "(devel)"}},
+			{Path: "example.net/fork", Version: "v1.0.0", Replace: &debug.Module{Path: "example.com/app/fork", Version: "v1.1.0"}},
+		},
+	}, true)
 
 	tests := map[string]struct {
-		root  string
-		frame Frame
-		want  bool
+		module string
+		want   bool
 	}{
-		"empty goRoot marks app module in-app": {
-			root: "",
-			frame: Frame{
-				Module:  "github.com/example/app",
-				AbsPath: "github.com/example/app/main.go",
-			},
-			want: true,
-		},
-		"empty goRoot marks main in-app": {
-			root: "",
-			frame: Frame{
-				Module:  "main",
-				AbsPath: "main.go",
-			},
-			want: true,
-		},
-		"empty goRoot marks third-party module in-app": {
-			root: "",
-			frame: Frame{
-				Module:  "github.com/pkg/errors",
-				AbsPath: "github.com/pkg/errors/errors.go",
-			},
-			want: true,
-		},
-		"empty goRoot excludes stdlib": {
-			root: "",
-			frame: Frame{
-				Module:  "net/http",
-				AbsPath: "net/http/server.go",
-			},
-			want: false,
-		},
-		"non-empty goRoot excludes trimpath stdlib": {
-			root: "/usr/local/go",
-			frame: Frame{
-				Module:  "net/http",
-				AbsPath: "net/http/server.go",
-			},
-			want: false,
-		},
-		"non-empty goRoot excludes GOROOT prefix": {
-			root: "/usr/local/go",
-			frame: Frame{
-				Module:  "net/http",
-				AbsPath: "/usr/local/go/src/net/http/server.go",
-			},
-			want: false,
-		},
-		"empty goRoot excludes vendor": {
-			root: "",
-			frame: Frame{
-				Module:  "github.com/example/app/vendor/pkg",
-				AbsPath: "github.com/example/app/vendor/pkg/file.go",
-			},
-			want: false,
-		},
-		"empty goRoot excludes third_party": {
-			root: "",
-			frame: Frame{
-				Module:  "github.com/example/app/third_party/pkg",
-				AbsPath: "github.com/example/app/third_party/pkg/file.go",
-			},
-			want: false,
-		},
+		"main package":                      {module: "main", want: true},
+		"main module":                       {module: "example.com/app", want: true},
+		"main module subpackage":            {module: "example.com/app/billing", want: true},
+		"vendor in main module":             {module: "example.com/app/vendor/pkg", want: false},
+		"third_party in main module":        {module: "example.com/app/third_party/pkg", want: false},
+		"dependency nested in main module":  {module: "example.com/app/plugin/parser", want: false},
+		"dependency sharing a path prefix":  {module: "example.com/app2", want: false},
+		"workspace module with escaped dot": {module: "example.com/workspace%2ev2", want: true},
+		"local replace":                     {module: "example.net/local/pkg", want: true},
+		"remote replace":                    {module: "example.net/fork", want: false},
+		"stdlib":                            {module: "net/http", want: false},
 	}
 
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
-			goRoot = tt.root
-			frame := tt.frame
-			setInAppFrame(&frame)
+			t.Parallel()
+			frame := Frame{Module: tt.module}
+			setInAppFrame(&frame, modules)
 			if diff := cmp.Diff(tt.want, frame.InApp); diff != "" {
 				t.Errorf("InApp mismatch (-want +got):\n%s", diff)
 			}
@@ -413,75 +367,23 @@ func TestSetInAppFrameTrimpath(t *testing.T) {
 	}
 }
 
-func TestSetInAppFrameWithInfo(t *testing.T) {
-	dotlessBI := buildModuleInfo{
-		available:      true,
-		mainPath:       "myapp",
-		nonDotDepPaths: []string{"internaldep"},
-	}
+func TestReadInAppModulesWithoutMainModule(t *testing.T) {
+	t.Parallel()
 
-	tests := map[string]struct {
-		root  string
-		bi    buildModuleInfo
-		frame Frame
-		want  bool
-	}{
-		"dotless main module root": {
-			root:  "",
-			bi:    dotlessBI,
-			frame: Frame{Module: "myapp", AbsPath: "myapp/app.go"},
-			want:  true,
-		},
-		"dotless main module subpackage": {
-			root:  "",
-			bi:    dotlessBI,
-			frame: Frame{Module: "myapp/handler", AbsPath: "myapp/handler/api.go"},
-			want:  true,
-		},
-		"dotless main module test package": {
-			root:  "",
-			bi:    dotlessBI,
-			frame: Frame{Module: "myapp_test", AbsPath: "myapp/app_test.go"},
-			want:  true,
-		},
-		"dotless dependency module": {
-			root:  "",
-			bi:    dotlessBI,
-			frame: Frame{Module: "internaldep/sub", AbsPath: "internaldep/sub/file.go"},
-			want:  true,
-		},
-		"dotless prefix mismatch is stdlib": {
-			root:  "",
-			bi:    dotlessBI,
-			frame: Frame{Module: "myapp2", AbsPath: "myapp2/file.go"},
-			want:  false,
-		},
-		"stdlib internal package": {
-			root:  "/usr/local/go",
-			bi:    dotlessBI,
-			frame: Frame{Module: "internal/poll", AbsPath: "internal/poll/fd.go"},
-			want:  false,
-		},
-		"unavailable build info keeps non-goroot app in-app": {
-			root:  "",
-			bi:    buildModuleInfo{},
-			frame: Frame{Module: "main", AbsPath: "main.go"},
-			want:  true,
-		},
-		"unavailable build info respects GOROOT prefix": {
-			root:  "/usr/local/go",
-			bi:    buildModuleInfo{},
-			frame: Frame{Module: "net/http", AbsPath: "/usr/local/go/src/net/http/server.go"},
-			want:  false,
+	tests := map[string]*debug.BuildInfo{
+		"no build info":      nil,
+		"GOPATH single file": {Path: "command-line-arguments"},
+		"Bazel": {
+			Path: "example.com/app/cmd/server",
+			Deps: []*debug.Module{{Path: "example.net/dep", Version: "v1.0.0"}},
 		},
 	}
 
-	for name, tt := range tests {
+	for name, info := range tests {
 		t.Run(name, func(t *testing.T) {
-			frame := tt.frame
-			setInAppFrameWithInfo(&frame, tt.root, tt.bi)
-			if diff := cmp.Diff(tt.want, frame.InApp); diff != "" {
-				t.Errorf("InApp mismatch (-want +got):\n%s", diff)
+			t.Parallel()
+			if modules := readInAppModules(info, info != nil); len(modules) != 0 {
+				t.Errorf("got %v, want none", modules)
 			}
 		})
 	}

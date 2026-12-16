@@ -1,6 +1,7 @@
 package sentry
 
 import (
+	"cmp"
 	"go/build"
 	"reflect"
 	"runtime"
@@ -250,7 +251,7 @@ func newFrame(module string, function string, file string, line int) Frame {
 		// Omit abspath when serializing the event as JSON.
 	}
 
-	setInAppFrame(&frame)
+	setInAppFrame(&frame, inAppModules)
 
 	return frame
 }
@@ -346,84 +347,55 @@ func shouldSkipFrame(module string) bool {
 }
 
 // On Windows, GOROOT has backslashes, but we want forward slashes.
-var (
-	goRoot           = strings.ReplaceAll(build.Default.GOROOT, "\\", "/")
-	currentBuildInfo = readBuildModuleInfo()
-)
+var goRoot = strings.ReplaceAll(build.Default.GOROOT, "\\", "/")
 
-type buildModuleInfo struct {
-	available      bool
-	mainPath       string
-	nonDotDepPaths []string
-}
+var inAppModules = readInAppModules(debug.ReadBuildInfo())
 
-func readBuildModuleInfo() buildModuleInfo {
-	info, ok := debug.ReadBuildInfo()
-	if !ok || info.Main.Path == "" || info.Main.Path == "command-line-arguments" {
-		return buildModuleInfo{}
+func readInAppModules(info *debug.BuildInfo, ok bool) map[string]bool {
+	// Without a main module, app packages are unknown, and marking
+	// only "main" in-app would group unrelated errors. Single-file builds list the
+	// app module in Deps instead.
+	if !ok || (info.Main.Path == "" && info.Path != "command-line-arguments") {
+		return nil
 	}
-	var nonDotDeps []string
+
+	modules := make(map[string]bool)
+	if info.Main.Path != "" {
+		modules[info.Main.Path] = true
+	}
 	for _, dep := range info.Deps {
-		if dep != nil && dep.Path != "" && !hasDomainDot(dep.Path) {
-			nonDotDeps = append(nonDotDeps, dep.Path)
-		}
+		// Local source has no version: workspace modules, local replaces, and the
+		// app module in single-file builds.
+		modules[dep.Path] = cmp.Or(dep.Replace, dep).Version == "(devel)"
 	}
-	return buildModuleInfo{
-		available:      true,
-		mainPath:       info.Main.Path,
-		nonDotDepPaths: nonDotDeps,
-	}
+	return modules
 }
 
-func hasDomainDot(path string) bool {
-	first, _, _ := strings.Cut(path, "/")
-	return strings.Contains(first, ".")
-}
-
-func matchesModulePath(pkg, modPath string) bool {
-	if modPath == "" {
-		return false
-	}
-	if pkg == modPath {
-		return true
-	}
-	if len(pkg) > len(modPath) && pkg[len(modPath)] == '/' && strings.HasPrefix(pkg, modPath) {
-		return true
-	}
-	return len(pkg) == len(modPath)+len("_test") && strings.HasPrefix(pkg, modPath) && strings.HasSuffix(pkg, "_test")
-}
-
-// isStdlibModule identifies Go standard library packages when module build info
-// is present, allowing classification even under -trimpath or empty GOROOT.
-func isStdlibModule(module string, bi buildModuleInfo) bool {
-	if !bi.available || module == "" || module == "main" || hasDomainDot(module) {
-		return false
-	}
-	if matchesModulePath(module, bi.mainPath) {
-		return false
-	}
-	for _, dep := range bi.nonDotDepPaths {
-		if matchesModulePath(module, dep) {
-			return false
-		}
-	}
-	return true
-}
-
-func setInAppFrame(frame *Frame) {
-	setInAppFrameWithInfo(frame, goRoot, currentBuildInfo)
-}
-
-func setInAppFrameWithInfo(frame *Frame, root string, bi buildModuleInfo) {
-	frame.InApp = true
-	// Empty GOROOT (common in -trimpath builds without Go installed) would
-	// match every path if passed unchecked to strings.HasPrefix.
-	if (root != "" && strings.HasPrefix(frame.AbsPath, root)) ||
-		isStdlibModule(frame.Module, bi) ||
-		strings.Contains(frame.Module, "vendor") ||
-		strings.Contains(frame.Module, "third_party") {
+func setInAppFrame(frame *Frame, modules map[string]bool) {
+	switch {
+	case strings.Contains(frame.Module, "vendor"), strings.Contains(frame.Module, "third_party"):
 		frame.InApp = false
+	case frame.AbsPath == "" && len(modules) > 0:
+		// -trimpath leaves no absolute path to compare with GOROOT.
+		frame.InApp = isInAppPackage(frame.Module, modules)
+	default:
+		frame.InApp = !strings.HasPrefix(frame.AbsPath, goRoot)
 	}
+}
+
+func isInAppPackage(pkg string, modules map[string]bool) bool {
+	if pkg == "main" {
+		return true
+	}
+	// Symbol names escape the dots in the last path element.
+	pkg = strings.ReplaceAll(pkg, "%2e", ".")
+	for pkg != "" {
+		if inApp, ok := modules[pkg]; ok {
+			return inApp
+		}
+		pkg = pkg[:max(strings.LastIndex(pkg, "/"), 0)]
+	}
+	return false
 }
 
 // packageName returns the package part of the symbol name, or the empty string
