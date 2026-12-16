@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	stdhttptest "net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/getsentry/sentry-go"
+	"github.com/getsentry/sentry-go/internal/sentrytest"
 	"github.com/getsentry/sentry-go/internal/testutils"
 	sentryiris "github.com/getsentry/sentry-go/iris"
 	"github.com/google/go-cmp/cmp"
@@ -487,4 +489,26 @@ func TestRequestContextState(t *testing.T) {
 	if ok := testutils.FlushWithTimeout(sentry.ClientFromContext(context.Background()), testutils.FlushTimeout()); !ok {
 		t.Fatal("sentry.Flush timed out")
 	}
+}
+
+func TestAbortHandler(t *testing.T) {
+	fixture := sentrytest.NewFixture(t)
+	router := iris.New()
+	router.Use(sentryiris.New(sentryiris.Options{}))
+	router.Get("/", func(iris.Context) { panic(http.ErrAbortHandler) })
+	if err := router.Build(); err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() {
+		if diff := cmp.Diff(http.ErrAbortHandler, recover(), cmpopts.EquateErrors()); diff != "" {
+			t.Errorf("Panic mismatch (-want +got):\n%s", diff)
+		}
+		fixture.Flush()
+		if diff := cmp.Diff(0, len(fixture.Events())); diff != "" {
+			t.Errorf("Event count mismatch (-want +got):\n%s", diff)
+		}
+	}()
+	request := stdhttptest.NewRequest(http.MethodGet, "/", nil)
+	router.ServeHTTP(stdhttptest.NewRecorder(), request.WithContext(fixture.NewContext(request.Context())))
 }

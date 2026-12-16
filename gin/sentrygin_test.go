@@ -13,6 +13,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	sentrygin "github.com/getsentry/sentry-go/gin"
+	"github.com/getsentry/sentry-go/internal/sentrytest"
 	"github.com/getsentry/sentry-go/internal/testutils"
 	"github.com/gin-gonic/gin"
 	"github.com/google/go-cmp/cmp"
@@ -472,4 +473,23 @@ func TestRequestContextState(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
 	router.ServeHTTP(recorder, request)
+}
+
+func TestAbortHandler(t *testing.T) {
+	fixture := sentrytest.NewFixture(t)
+	router := gin.New()
+	router.Use(sentrygin.New(sentrygin.Options{}))
+	router.GET("/", func(*gin.Context) { panic(http.ErrAbortHandler) })
+
+	defer func() {
+		if diff := cmp.Diff(http.ErrAbortHandler, recover(), cmpopts.EquateErrors()); diff != "" {
+			t.Errorf("Panic mismatch (-want +got):\n%s", diff)
+		}
+		fixture.Flush()
+		if diff := cmp.Diff(0, len(fixture.Events())); diff != "" {
+			t.Errorf("Event count mismatch (-want +got):\n%s", diff)
+		}
+	}()
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	router.ServeHTTP(httptest.NewRecorder(), request.WithContext(fixture.NewContext(request.Context())))
 }

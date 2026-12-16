@@ -416,3 +416,21 @@ func TestPanicHandlerFuncDoesNotReplaceRequest(t *testing.T) {
 		t.Fatalf("captured events = %d, want 1", got)
 	}
 }
+
+func TestAbortHandler(t *testing.T) {
+	fixture := sentrytest.NewFixture(t)
+	router := negroni.New(sentrynegroni.New(sentrynegroni.Options{}))
+	router.UseHandlerFunc(func(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) })
+
+	defer func() {
+		if diff := cmp.Diff(http.ErrAbortHandler, recover(), cmpopts.EquateErrors()); diff != "" {
+			t.Errorf("Panic mismatch (-want +got):\n%s", diff)
+		}
+		fixture.Flush()
+		if diff := cmp.Diff(0, len(fixture.Events())); diff != "" {
+			t.Errorf("Event count mismatch (-want +got):\n%s", diff)
+		}
+	}()
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	router.ServeHTTP(httptest.NewRecorder(), request.WithContext(fixture.NewContext(request.Context())))
+}
