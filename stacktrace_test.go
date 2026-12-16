@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"runtime"
+	"runtime/debug"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -320,6 +321,70 @@ func Test_cleanupFunctionNamePrefix(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got := cleanupFunctionNamePrefix(tt.f)
 			assertEqual(t, got, tt.want)
+		})
+	}
+}
+
+func TestSetInAppFrameTrimpath(t *testing.T) {
+	t.Parallel()
+
+	modules := readInAppModules(&debug.BuildInfo{
+		Main: debug.Module{Path: "example.com/app", Version: "v1.0.0"},
+		Deps: []*debug.Module{
+			{Path: "example.com/app/plugin", Version: "v1.0.0"},
+			{Path: "example.com/workspace.v2", Version: "(devel)"},
+			{Path: "example.net/local", Version: "v1.0.0", Replace: &debug.Module{Path: "../local", Version: "(devel)"}},
+			{Path: "example.net/fork", Version: "v1.0.0", Replace: &debug.Module{Path: "example.com/app/fork", Version: "v1.1.0"}},
+		},
+	}, true)
+
+	tests := map[string]struct {
+		module string
+		want   bool
+	}{
+		"main package":                      {module: "main", want: true},
+		"main module":                       {module: "example.com/app", want: true},
+		"main module subpackage":            {module: "example.com/app/billing", want: true},
+		"package with vendor in its name":   {module: "example.com/app/vendorapi", want: true},
+		"third_party in main module":        {module: "example.com/app/third_party/pkg", want: false},
+		"dependency nested in main module":  {module: "example.com/app/plugin/parser", want: false},
+		"dependency sharing a path prefix":  {module: "example.com/app2", want: false},
+		"workspace module with escaped dot": {module: "example.com/workspace%2ev2", want: true},
+		"local replace":                     {module: "example.net/local/pkg", want: true},
+		"remote replace":                    {module: "example.net/fork", want: false},
+		"stdlib":                            {module: "net/http", want: false},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			frame := Frame{Module: tt.module}
+			setInAppFrame(&frame, modules)
+			if diff := cmp.Diff(tt.want, frame.InApp); diff != "" {
+				t.Errorf("InApp mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestReadInAppModulesWithoutMainModule(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]*debug.BuildInfo{
+		"no build info":      nil,
+		"GOPATH single file": {Path: "command-line-arguments"},
+		"Bazel": {
+			Path: "example.com/app/cmd/server",
+			Deps: []*debug.Module{{Path: "example.net/dep", Version: "v1.0.0"}},
+		},
+	}
+
+	for name, info := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if modules := readInAppModules(info, info != nil); len(modules) != 0 {
+				t.Errorf("got %v, want none", modules)
+			}
 		})
 	}
 }
