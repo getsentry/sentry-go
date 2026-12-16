@@ -8,7 +8,7 @@ import (
 )
 
 // The version of the SDK.
-const SDKVersion = "1.0.0-beta.1"
+const SDKVersion = "1.0.0-beta.2"
 
 // DefaultFlushTimeout is the default timeout used for flushing events.
 const DefaultFlushTimeout = 2 * time.Second

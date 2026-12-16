@@ -6,7 +6,7 @@ replace github.com/getsentry/sentry-go => ../
 
 require (
 	github.com/DataDog/go-sqllexer v0.2.1
-	github.com/getsentry/sentry-go v1.0.0-beta.1
+	github.com/getsentry/sentry-go v1.0.0-beta.2
 	github.com/google/go-cmp v0.7.0
 	github.com/stretchr/testify v1.12.1
 )
