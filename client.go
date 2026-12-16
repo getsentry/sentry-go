@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -80,16 +81,18 @@ type ClientOptions struct {
 	// disabled.
 	Dsn string
 	// In debug mode, diagnostic information is written to DebugWriter, which
-	// defaults to stderr.
+	// defaults to stderr. The SENTRY_DEBUG environment variable also enables it,
+	// even when Debug is false.
 	Debug bool
 	// Configures whether SDK should generate and attach stacktraces to pure
 	// capture message calls.
 	AttachStacktrace bool
-	// The sample rate for event submission in the range [0.0, 1.0]. All events
-	// are sent when unset.
+	// The sample rate for event submission in the range [0.0, 1.0]. Defaults
+	// to the SENTRY_SAMPLE_RATE environment variable, else all events are sent.
 	SampleRate *float64
 	// The sample rate for sampling traces in the range [0.0, 1.0]. Tracing is
-	// enabled when this or TracesSampler is set.
+	// enabled when this or TracesSampler is set. When neither is, it defaults to
+	// the SENTRY_TRACES_SAMPLE_RATE environment variable.
 	TracesSampleRate *float64
 	// Used to customize the sampling of traces, overrides TracesSampleRate.
 	TracesSampler TracesSampler
@@ -253,6 +256,10 @@ type Client struct {
 // Init and use the package-level capture functions. Server applications should
 // pass an isolated request context to those functions.
 func NewClient(options ClientOptions) (*Client, error) {
+	if !options.Debug {
+		options.Debug, _ = strconv.ParseBool(os.Getenv("SENTRY_DEBUG"))
+	}
+
 	if options.Debug {
 		debugWriter := options.DebugWriter
 		if debugWriter == nil {
@@ -271,6 +278,14 @@ func NewClient(options ClientOptions) (*Client, error) {
 
 	if options.Environment == "" {
 		options.Environment = os.Getenv("SENTRY_ENVIRONMENT")
+	}
+
+	if options.SampleRate == nil {
+		options.SampleRate = sampleRateFromEnv("SENTRY_SAMPLE_RATE")
+	}
+
+	if options.TracesSampleRate == nil && options.TracesSampler == nil {
+		options.TracesSampleRate = sampleRateFromEnv("SENTRY_TRACES_SAMPLE_RATE")
 	}
 
 	if options.MaxErrorDepth == 0 {
