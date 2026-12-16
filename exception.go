@@ -13,37 +13,23 @@ const (
 	MechanismSourceCause string = "cause"
 )
 
-type visited struct {
-	ptrs map[uintptr]struct{}
-	msgs map[string]struct{}
-}
+type visited map[any]struct{}
 
-func (v *visited) seenError(err error) bool {
-	t := reflect.ValueOf(err)
-	if t.Kind() == reflect.Pointer && !t.IsNil() {
-		ptr := t.Pointer()
-		if _, ok := v.ptrs[ptr]; ok {
-			return true
-		}
-		v.ptrs[ptr] = struct{}{}
-		return false
+func (v visited) seenError(err error) bool {
+	var key any = err
+	if t := reflect.ValueOf(err); !t.Comparable() {
+		key = t.String() + err.Error()
 	}
-
-	key := t.String() + err.Error()
-	if _, ok := v.msgs[key]; ok {
+	if _, ok := v[key]; ok {
 		return true
 	}
-	v.msgs[key] = struct{}{}
+	v[key] = struct{}{}
 	return false
 }
 
 func convertErrorToExceptions(err error, maxErrorDepth int) []Exception {
 	var exceptions []Exception
-	vis := &visited{
-		ptrs: make(map[uintptr]struct{}),
-		msgs: make(map[string]struct{}),
-	}
-	convertErrorDFS(err, &exceptions, nil, "", vis, maxErrorDepth, 0)
+	convertErrorDFS(err, &exceptions, nil, "", visited{}, maxErrorDepth, 0)
 
 	// mechanism type is used for debugging purposes, but since we can't really distinguish the origin of who invoked
 	// captureException, we set it to nil if the error is not chained.
@@ -64,7 +50,7 @@ func convertErrorToExceptions(err error, maxErrorDepth int) []Exception {
 	return exceptions
 }
 
-func convertErrorDFS(err error, exceptions *[]Exception, parentID *int, source string, visited *visited, maxErrorDepth int, currentDepth int) {
+func convertErrorDFS(err error, exceptions *[]Exception, parentID *int, source string, visited visited, maxErrorDepth int, currentDepth int) {
 	if err == nil {
 		return
 	}
