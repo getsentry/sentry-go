@@ -241,6 +241,18 @@ func TestNewRequest(t *testing.T) {
 			},
 		},
 		{
+			name: "escaped delimiters stay in the path",
+			makeReq: func() *http.Request {
+				return httptest.NewRequest("GET", "http://example.com/a%2Fb%3Fc%23d", nil)
+			},
+			want: &Request{
+				URL:     "http://example.com/a%2Fb%3Fc%23d",
+				Method:  "GET",
+				Headers: map[string]string{"Host": "example.com"},
+				Env:     map[string]string{"REMOTE_ADDR": "192.0.2.1", "REMOTE_PORT": "1234"},
+			},
+		},
+		{
 			name: "malformed RemoteAddr omits env",
 			makeReq: func() *http.Request {
 				r := httptest.NewRequest("POST", "http://example.com/test", nil)
