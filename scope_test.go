@@ -2,12 +2,15 @@ package sentry
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/getsentry/sentry-go/attribute"
+	"github.com/getsentry/sentry-go/internal/httputils"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/stretchr/testify/require"
@@ -521,6 +524,35 @@ func TestApplyToEventHTTPBodyCollection(t *testing.T) {
 				t.Fatal("expected request to be attached")
 			}
 			if diff := cmp.Diff(tt.wantData, event.Request.Data); diff != "" {
+				t.Errorf("request body mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestSetRequestDropsPreviousBody(t *testing.T) {
+	tests := []struct {
+		name string
+		body io.Reader
+	}{
+		{name: "no body"},
+		{name: "oversized body", body: strings.NewReader(strings.Repeat("x", httputils.MaxBodyBytes+1))},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scope := NewScope()
+			previous := httptest.NewRequest("POST", "/previous", strings.NewReader(`{"part":"previous"}`))
+			scope.SetRequest(previous)
+			if _, err := io.Copy(io.Discard, previous.Body); err != nil {
+				t.Fatal(err)
+			}
+
+			child := scope.Clone()
+			child.SetRequest(httptest.NewRequest("POST", "/next", tt.body))
+
+			event := child.ApplyToEvent(NewEvent(), nil, nil)
+			if diff := cmp.Diff("", event.Request.Data); diff != "" {
 				t.Errorf("request body mismatch (-want +got):\n%s", diff)
 			}
 		})

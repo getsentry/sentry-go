@@ -12,6 +12,7 @@
 package sentryhttpclient
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -92,13 +93,15 @@ func (s *SentryRoundTripper) RoundTrip(request *http.Request) (*http.Response, e
 	}
 	descriptionURL := url.URL{Scheme: request.URL.Scheme, Host: request.URL.Host, Path: request.URL.Path, RawPath: request.URL.RawPath}
 
-	ctx, span := sentry.StartSpan(ctx, fmt.Sprintf("%s %s", request.Method, descriptionURL.String()), sentry.WithOpName("http.client"))
+	// An empty method means GET for client requests.
+	method := cmp.Or(request.Method, http.MethodGet)
+	ctx, span := sentry.StartSpan(ctx, fmt.Sprintf("%s %s", method, descriptionURL.String()), sentry.WithOpName("http.client"))
 	defer span.Finish()
 
 	if query := dc.FilterQueryString(request.URL.RawQuery); query != "" {
 		span.SetData("http.query", "?"+query)
 	}
-	span.SetData("http.request.method", request.Method)
+	span.SetData("http.request.method", method)
 	span.SetData("server.address", request.URL.Hostname())
 	if port, err := strconv.Atoi(request.URL.Port()); err == nil {
 		span.SetData("server.port", port)

@@ -104,6 +104,24 @@ func TestIntegration(t *testing.T) {
 			},
 		},
 		{
+			RequestMethod:      "", // net/http sends GET
+			RequestURL:         "https://example.com/foo",
+			WantStatus:         200,
+			WantResponseLength: 0,
+			WantSpan: &sentry.TransactionSpan{
+				Data: map[string]any{
+					"http.request.method":       string("GET"),
+					"http.response.status_code": int(200),
+					"http.response.body.size":   int64(0),
+					"server.address":            string("example.com"),
+				},
+				Description: "GET https://example.com/foo",
+				Op:          "http.client",
+				Origin:      "manual",
+				Status:      sentry.SpanStatusOK,
+			},
+		},
+		{
 			RequestMethod:      "GET",
 			RequestURL:         "https://example.com:443/foo/bar?baz=123#readme",
 			TracerOptions:      []sentryhttpclient.SentryRoundTripTracerOption{nil, nil, nil},
@@ -261,6 +279,8 @@ func TestIntegration(t *testing.T) {
 		if err != nil && !tt.WantError {
 			t.Fatal(err)
 		}
+
+		request.Method = tt.RequestMethod // NewRequest turns an empty method into GET
 
 		roundTripper := &noopRoundTripper{
 			ExpectResponseStatus: tt.WantStatus,

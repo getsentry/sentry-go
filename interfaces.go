@@ -226,7 +226,7 @@ func newRequest(r *http.Request, client *Client) *Request {
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
 		prot = "https"
 	}
-	url := fmt.Sprintf("%s://%s%s", prot, r.Host, r.URL.Path)
+	url := fmt.Sprintf("%s://%s%s", prot, r.Host, r.URL.EscapedPath())
 
 	dc := client.GetDataCollection()
 

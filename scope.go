@@ -171,6 +171,7 @@ func (scope *Scope) SetRequest(r *http.Request) {
 	defer scope.mu.Unlock()
 
 	scope.request = r
+	scope.requestBody = nil
 	scope.requestIsLocalhost = r != nil && isLocalhostRequest(r)
 
 	if r == nil {
