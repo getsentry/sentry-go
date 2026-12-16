@@ -373,11 +373,12 @@ func readInAppModules(info *debug.BuildInfo, ok bool) map[string]bool {
 
 func setInAppFrame(frame *Frame, modules map[string]bool) {
 	switch {
-	case strings.Contains(frame.Module, "vendor"), strings.Contains(frame.Module, "third_party"):
-		frame.InApp = false
 	case frame.AbsPath == "" && len(modules) > 0:
 		// -trimpath leaves no absolute path to compare with GOROOT.
-		frame.InApp = isInAppPackage(frame.Module, modules)
+		frame.InApp = isInAppPackage(frame.Module, modules) &&
+			!strings.Contains(frame.Module+"/", "/third_party/")
+	case strings.Contains(frame.Module, "vendor"), strings.Contains(frame.Module, "third_party"):
+		frame.InApp = false
 	default:
 		frame.InApp = !strings.HasPrefix(frame.AbsPath, goRoot)
 	}

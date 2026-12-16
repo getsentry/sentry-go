@@ -345,7 +345,7 @@ func TestSetInAppFrameTrimpath(t *testing.T) {
 		"main package":                      {module: "main", want: true},
 		"main module":                       {module: "example.com/app", want: true},
 		"main module subpackage":            {module: "example.com/app/billing", want: true},
-		"vendor in main module":             {module: "example.com/app/vendor/pkg", want: false},
+		"package with vendor in its name":   {module: "example.com/app/vendorapi", want: true},
 		"third_party in main module":        {module: "example.com/app/third_party/pkg", want: false},
 		"dependency nested in main module":  {module: "example.com/app/plugin/parser", want: false},
 		"dependency sharing a path prefix":  {module: "example.com/app2", want: false},
