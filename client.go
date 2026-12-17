@@ -136,6 +136,9 @@ type ClientOptions struct {
 	// BeforeSendTransaction is called before transactions are sent to Sentry.
 	// Use it to mutate the transaction or return nil to discard the transaction.
 	BeforeSendTransaction func(transaction *Transaction, hint *EventHint) *Transaction
+	// BeforeSendFeedback is called before user feedback is sent to Sentry, in place of BeforeSend.
+	// Use it to mutate the feedback event or return nil to discard it.
+	BeforeSendFeedback func(event *Event, hint *EventHint) *Event
 	// Before breadcrumb add callback.
 	BeforeBreadcrumb func(breadcrumb *Breadcrumb, hint BreadcrumbHint) *Breadcrumb
 	// BeforeSendMetric is called before metric events are sent to Sentry.
@@ -436,6 +439,7 @@ func (client *Client) setupTelemetryProcessor() {
 		buffers[ratelimit.CategoryError] = telemetry.NewRingBuffer[telemetry.Item](ratelimit.CategoryError, 100, telemetry.OverflowPolicyDropOldest, 1, 0, client.reports)
 		buffers[ratelimit.CategoryTransaction] = telemetry.NewRingBuffer[telemetry.Item](ratelimit.CategoryTransaction, 1000, telemetry.OverflowPolicyDropOldest, 1, 0, client.reports)
 		buffers[ratelimit.CategoryMonitor] = telemetry.NewRingBuffer[telemetry.Item](ratelimit.CategoryMonitor, 100, telemetry.OverflowPolicyDropOldest, 1, 0, client.reports)
+		buffers[ratelimit.CategoryFeedback] = telemetry.NewRingBuffer[telemetry.Item](ratelimit.CategoryFeedback, 100, telemetry.OverflowPolicyDropOldest, 1, 0, client.reports)
 	}
 
 	client.telemetryProcessor = telemetry.NewProcessor(buffers, client.transport, client.dsn, client.sdkInfo, client.reports)
@@ -591,6 +595,47 @@ func (client *Client) CaptureCheckIn(ctx context.Context, checkIn *CheckIn, moni
 		return ""
 	}
 	return id
+}
+
+// CaptureFeedback captures user feedback using the scope carried by ctx.
+func (client *Client) CaptureFeedback(ctx context.Context, feedback *Feedback, options ...CaptureOption) EventID {
+	if !client.IsEnabled() {
+		return ""
+	}
+	if feedback == nil {
+		debuglog.Println("CaptureFeedback called with nil feedback, nothing captured.")
+		return ""
+	}
+	event := NewEvent()
+	event.Contexts[feedbackContextKey] = feedback.toContext()
+	event.sdkMetaData.feedback = true
+	opts := resolveCaptureOptions(ctx, options...)
+
+	// Unlike errors, feedback is not sampled, skips BeforeSend, and does not
+	// become the scope's last event ID, so it can still point at that error.
+	if event = client.prepareEvent(ctx, event, ScopeFromContext(ctx), opts); event == nil {
+		return ""
+	}
+	if client.options.BeforeSendFeedback != nil {
+		counts := event.discardCounts()
+		if event = client.options.BeforeSendFeedback(event, opts.hint); event == nil {
+			debuglog.Println("Feedback dropped due to BeforeSendFeedback callback.")
+			counts.Record(client.reports, report.ReasonBeforeSend)
+			return ""
+		}
+	}
+
+	if event.EventID == "" {
+		// A hook returned an event without an ID.
+		event.EventID = EventID(uuid())
+	}
+	owned := event.owned()
+	owned.sdkMetaData.feedback = true
+	if !client.telemetryProcessor.Add(ctx, feedbackItem{&owned}) {
+		debuglog.Println("Feedback dropped: telemetry buffer full or unavailable")
+		return ""
+	}
+	return owned.EventID
 }
 
 // CaptureEvent captures an event using the scope carried by ctx.

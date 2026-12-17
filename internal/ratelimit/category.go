@@ -15,6 +15,7 @@ const (
 	CategoryLog             = protocol.DataCategoryLogItem
 	CategoryLogByte         = protocol.DataCategoryLogByte
 	CategoryMonitor         = protocol.DataCategoryMonitor
+	CategoryFeedback        = protocol.DataCategoryFeedback
 	CategoryTraceMetric     = protocol.DataCategoryTraceMetric
 	CategoryTraceMetricByte = protocol.DataCategoryTraceMetricByte
 	CategoryAttachment      = protocol.DataCategoryAttachment
@@ -26,6 +27,7 @@ const (
 	CountTransaction
 	CountSpan // including the transaction itself
 	CountMonitor
+	CountFeedback
 	CountLog
 	CountLogByte
 	CountTraceMetric
@@ -40,6 +42,7 @@ var CountCategories = [countCategories]Category{
 	CountTransaction:     CategoryTransaction,
 	CountSpan:            CategorySpan,
 	CountMonitor:         CategoryMonitor,
+	CountFeedback:        CategoryFeedback,
 	CountLog:             CategoryLog,
 	CountLogByte:         CategoryLogByte,
 	CountTraceMetric:     CategoryTraceMetric,
@@ -55,5 +58,6 @@ var knownCategories = map[Category]struct{}{
 	CategoryTransaction: {},
 	CategoryLog:         {},
 	CategoryMonitor:     {},
+	CategoryFeedback:    {},
 	CategoryTraceMetric: {},
 }

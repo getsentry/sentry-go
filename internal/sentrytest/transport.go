@@ -21,6 +21,7 @@ type Transport struct {
 	lastEvent    *sentry.Event
 	transactions []*sentry.Transaction
 	checkIns     []*CheckIn
+	feedback     []*sentry.Event
 	logs         []LogBatch
 	metrics      []MetricBatch
 }
@@ -65,6 +66,9 @@ func (t *Transport) SendEnvelope(_ context.Context, envelope *protocol.Envelope)
 			continue
 		case protocol.EnvelopeItemTypeCheckIn:
 			t.checkIns = append(t.checkIns, mockDecode[*CheckIn](item.Payload))
+			continue
+		case protocol.EnvelopeItemTypeFeedback:
+			t.feedback = append(t.feedback, mockDecode[*sentry.Event](item.Payload))
 			continue
 		case protocol.EnvelopeItemTypeLog:
 			t.logs = append(t.logs, LogBatch{Logs: decodeMockLogs(item)})
@@ -140,6 +144,13 @@ func (t *Transport) CheckIns() []*CheckIn {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return slices.Clone(t.checkIns)
+}
+
+// Feedback returns captured user feedback decoded from the wire format.
+func (t *Transport) Feedback() []*sentry.Event {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return slices.Clone(t.feedback)
 }
 
 func (t *Transport) Close() {}

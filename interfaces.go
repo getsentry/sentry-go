@@ -301,6 +301,8 @@ type sdkMetaData struct {
 	dsc DynamicSamplingContext
 	// scopeAttachments are the scope's attachments, shared by its events and sent before Event.Attachments.
 	scopeAttachments []*Attachment
+	// feedback marks user feedback, which client reports count under its own category.
+	feedback bool
 }
 
 // Contains information about how the name of the transaction was determined.
@@ -413,12 +415,17 @@ func (e eventItem) ToEnvelope() (*protocol.Envelope, error) {
 	if err != nil {
 		return nil, err
 	}
+	return e.envelope(item), nil
+}
+
+// envelope returns an envelope with item followed by the event's attachments.
+func (e *Event) envelope(item *protocol.EnvelopeItem) *protocol.Envelope {
 	header := &protocol.EnvelopeHeader{EventID: string(e.EventID), Sdk: &e.Sdk, Trace: e.sdkMetaData.dsc.Entries}
 	envelope := protocol.NewEnvelope(header, item)
 	for _, attachment := range e.Attachments {
 		envelope.AddItem(protocol.NewAttachmentItem(attachment.Filename, attachment.ContentType, attachment.Payload))
 	}
-	return envelope, nil
+	return envelope
 }
 
 // encodeItem encodes payload as an envelope item.

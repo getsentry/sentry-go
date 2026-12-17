@@ -12,6 +12,7 @@ const (
 	DataCategoryLogItem         DataCategory = "log_item"
 	DataCategoryLogByte         DataCategory = "log_byte" // bytes
 	DataCategoryMonitor         DataCategory = "monitor"  // check-ins
+	DataCategoryFeedback        DataCategory = "feedback"
 	DataCategoryTraceMetric     DataCategory = "trace_metric"
 	DataCategoryTraceMetricByte DataCategory = "trace_metric_byte" // bytes
 	DataCategoryAttachment      DataCategory = "attachment"        // bytes

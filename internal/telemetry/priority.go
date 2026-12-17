@@ -35,7 +35,7 @@ func priorityOf(category ratelimit.Category) Priority {
 	switch category {
 	case ratelimit.CategoryError:
 		return PriorityCritical
-	case ratelimit.CategoryMonitor:
+	case ratelimit.CategoryMonitor, ratelimit.CategoryFeedback:
 		return PriorityHigh
 	case ratelimit.CategoryLog:
 		return PriorityLow
