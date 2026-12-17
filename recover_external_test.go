@@ -147,7 +147,7 @@ func TestRecoverUsesPanicOriginStacktrace(t *testing.T) {
 	}
 }
 
-func TestRecoverValueUsesPanicOriginStacktraceWhenConfigured(t *testing.T) {
+func TestRecoverValueUsesPanicOriginStacktrace(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -176,8 +176,8 @@ func TestRecoverValueUsesPanicOriginStacktraceWhenConfigured(t *testing.T) {
 
 			events := transport.Events()
 			require.Len(t, events, 1)
-			require.Len(t, events[0].Threads, 1)
-			requireTopFrame(t, events[0].Threads[0].Stacktrace, test.topFrame)
+			require.Len(t, events[0].Exception, 1)
+			requireTopFrame(t, events[0].Exception[0].Stacktrace, test.topFrame)
 		})
 	}
 }
