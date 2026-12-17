@@ -99,7 +99,7 @@ func (h *handler) recoverWithSentry(r *http.Request, repanicked *bool) {
 			panic(err)
 		}
 		ctx := r.Context()
-		eventID := sentry.Recover(ctx, err)
+		eventID := sentry.Recover(ctx, err, sentry.WithMechanism(sentry.SpanOriginNegroni, false))
 		if eventID != "" && h.waitForDelivery {
 			util.FlushWithTimeout(sentry.ClientFromContext(ctx), h.timeout)
 		}
@@ -116,5 +116,5 @@ func PanicHandlerFunc(info *negroni.PanicInformation) {
 	ctx, scope := sentry.WithScope(info.Request.Context())
 	request := info.Request.WithContext(ctx)
 	scope.SetRequest(request)
-	sentry.Recover(ctx, info.RecoveredPanic)
+	sentry.Recover(ctx, info.RecoveredPanic, sentry.WithMechanism(sentry.SpanOriginNegroni, false))
 }

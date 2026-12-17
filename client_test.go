@@ -473,6 +473,10 @@ func TestCaptureError(t *testing.T) {
 					Type:       "*errors.errorString",
 					Value:      "custom error",
 					Stacktrace: &Stacktrace{},
+					Mechanism: &Mechanism{
+						Type:    MechanismTypeGeneric,
+						Handled: new(true),
+					},
 				},
 			},
 		},
@@ -501,6 +505,7 @@ func TestCaptureError(t *testing.T) {
 					Stacktrace: &Stacktrace{},
 					Mechanism: &Mechanism{
 						Type:             MechanismTypeGeneric,
+						Handled:          new(true),
 						ExceptionID:      0,
 						ParentID:         nil,
 						Source:           "",
@@ -517,6 +522,10 @@ func TestCaptureError(t *testing.T) {
 					Type:       "*sentry.customErrWithCause",
 					Value:      "err",
 					Stacktrace: &Stacktrace{},
+					Mechanism: &Mechanism{
+						Type:    MechanismTypeGeneric,
+						Handled: new(true),
+					},
 				},
 			},
 		},
@@ -542,6 +551,7 @@ func TestCaptureError(t *testing.T) {
 					Stacktrace: &Stacktrace{},
 					Mechanism: &Mechanism{
 						Type:             MechanismTypeGeneric,
+						Handled:          new(true),
 						ExceptionID:      0,
 						ParentID:         nil,
 						Source:           "",
@@ -572,6 +582,7 @@ func TestCaptureError(t *testing.T) {
 					Stacktrace: &Stacktrace{},
 					Mechanism: &Mechanism{
 						Type:             MechanismTypeGeneric,
+						Handled:          new(true),
 						ExceptionID:      0,
 						ParentID:         nil,
 						Source:           "",
@@ -608,7 +619,7 @@ func TestCaptureError(t *testing.T) {
 					Type:       "sentry.wrappedError",
 					Value:      `wrapped: Post "http://auth/api?token=[Filtered]&q=a%20b": timeout`,
 					Stacktrace: &Stacktrace{},
-					Mechanism:  &Mechanism{Type: MechanismTypeGeneric},
+					Mechanism:  &Mechanism{Type: MechanismTypeGeneric, Handled: new(true)},
 				},
 			},
 		},
@@ -630,7 +641,7 @@ func TestCaptureError(t *testing.T) {
 					Type:       "*url.Error",
 					Value:      `parse "[Filtered]": invalid URL escape "%zz"`,
 					Stacktrace: &Stacktrace{},
-					Mechanism:  &Mechanism{Type: MechanismTypeGeneric},
+					Mechanism:  &Mechanism{Type: MechanismTypeGeneric, Handled: new(true)},
 				},
 			},
 		},
@@ -1527,15 +1538,19 @@ func TestRecover(t *testing.T) {
 						Type:       "*errors.errorString",
 						Value:      "panic error",
 						Stacktrace: &Stacktrace{},
+						Mechanism: &Mechanism{
+							Type:    MechanismTypeGeneric,
+							Handled: new(false),
+						},
 					},
 				},
 			},
 		},
-		{"panic string", &Event{Message: "panic string"}},
+		{"panic string", panicEvent("panic string")},
 		// Arbitrary types should be converted to string:
-		{101010, &Event{Message: "101010"}},
-		{[]string{"", "", "hello"}, &Event{Message: `[]string{"", "", "hello"}`}},
-		{&struct{ Field string }{"test"}, &Event{Message: `&struct { Field string }{Field:"test"}`}},
+		{101010, panicEvent("101010")},
+		{[]string{"", "", "hello"}, panicEvent(`[]string{"", "", "hello"}`)},
+		{&struct{ Field string }{"test"}, panicEvent(`&struct { Field string }{Field:"test"}`)},
 	}
 	checkEvent := func(t *testing.T, events []*Event, want *Event) {
 		t.Helper()
@@ -1586,6 +1601,40 @@ func TestRecover(t *testing.T) {
 			if !called {
 				t.Error("event processor not called, could not test that hint has context")
 			}
+		})
+	}
+}
+
+func panicEvent(value string) *Event {
+	return &Event{
+		Exception: []Exception{
+			{
+				Type:       "panic",
+				Value:      value,
+				Stacktrace: &Stacktrace{},
+				Mechanism: &Mechanism{
+					Type:    MechanismTypeGeneric,
+					Handled: new(false),
+				},
+			},
+		},
+	}
+}
+
+func TestRecoverWithMechanism(t *testing.T) {
+	for name, recovered := range map[string]any{
+		"error":  errors.New("panic error"),
+		"string": "panic string",
+		"other":  101010,
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, scope, transport := setupClientTest()
+			ctx := ContextWithClient(ContextWithScope(context.Background(), scope), client)
+			Recover(ctx, recovered, WithMechanism("auto.test", false))
+			events := transport.Events()
+			require.Len(t, events, 1)
+			require.Len(t, events[0].Exception, 1)
+			assert.Equal(t, &Mechanism{Type: "auto.test", Handled: new(false)}, events[0].Exception[0].Mechanism)
 		})
 	}
 }

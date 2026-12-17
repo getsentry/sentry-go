@@ -107,7 +107,7 @@ func (h *handler) recoverWithSentry(r *http.Request, repanicked *bool) {
 			panic(err)
 		}
 		ctx := r.Context()
-		eventID := sentry.Recover(ctx, err)
+		eventID := sentry.Recover(ctx, err, sentry.WithMechanism(sentry.SpanOriginIris, false))
 		if eventID != "" && h.waitForDelivery {
 			util.FlushWithTimeout(sentry.ClientFromContext(ctx), h.timeout)
 		}

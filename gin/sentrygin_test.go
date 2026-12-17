@@ -63,8 +63,14 @@ func TestIntegration(t *testing.T) {
 					Status: sentry.SpanStatusOK,
 				}},
 			WantEvent: &sentry.Event{
-				Level:   sentry.LevelFatal,
-				Message: "test",
+				Level: sentry.LevelFatal,
+				Exception: []sentry.Exception{
+					{
+						Type:      "panic",
+						Value:     "test",
+						Mechanism: &sentry.Mechanism{Type: sentry.SpanOriginGin, Handled: new(false)},
+					},
+				},
 				Request: &sentry.Request{
 					URL:    "/panic/1",
 					Method: "GET",
@@ -402,6 +408,7 @@ func TestIntegration(t *testing.T) {
 		got = append(got, e)
 	}
 	opts := cmp.Options{
+		cmpopts.IgnoreFields(sentry.Exception{}, "Stacktrace"),
 		cmpopts.IgnoreFields(
 			sentry.Event{},
 			"Contexts", "EventID", "Platform", "Modules",

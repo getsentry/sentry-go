@@ -146,7 +146,7 @@ func (h *handler) handle(ctx *fiber.Ctx) (err error) {
 
 func (h *handler) recoverWithSentry(requestCtx context.Context, repanicked *bool) {
 	if err := recover(); err != nil {
-		eventID := sentry.Recover(requestCtx, err)
+		eventID := sentry.Recover(requestCtx, err, sentry.WithMechanism(sentry.SpanOriginFiber, false))
 		if eventID != "" && h.waitForDelivery {
 			util.FlushWithTimeout(sentry.ClientFromContext(requestCtx), h.timeout)
 		}
