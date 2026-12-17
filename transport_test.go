@@ -1,6 +1,7 @@
 package sentry
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/getsentry/sentry-go/internal/testutils"
 	"github.com/getsentry/sentry-go/protocol"
 	"github.com/getsentry/sentry-go/report"
+	"github.com/google/go-cmp/cmp"
 	"go.uber.org/goleak"
 )
 
@@ -606,6 +608,74 @@ func TestHTTPSyncTransport_SendEnvelope(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestHTTPSyncTransport_Compression(t *testing.T) {
+	tests := []struct {
+		name         string
+		disable      bool
+		wantEncoding string
+	}{
+		{"gzip by default", false, "gzip"},
+		{"disabled", true, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			got := make(map[string]string)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if encoding := r.Header.Get("Content-Encoding"); encoding != tt.wantEncoding {
+					t.Errorf("Content-Encoding = %q, want %q", encoding, tt.wantEncoding)
+				}
+				body := string(readRequestBody(t, r))
+				id, _, _ := strings.Cut(body, "\n")
+				mu.Lock()
+				got[id] = body
+				mu.Unlock()
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer server.Close()
+
+			transport := NewHTTPSyncTransport()
+			transport.Configure(ClientOptions{
+				Dsn:                "http://key@" + server.URL[7:] + "/123",
+				DisableCompression: tt.disable,
+			})
+			defer transport.Close()
+
+			// Send concurrently so pooled gzip writers are shared across goroutines.
+			const n = 20
+			want := make(map[string]string, n)
+			envelopes := make([]*protocol.Envelope, n)
+			for i := range envelopes {
+				envelope := testEnvelope(protocol.EnvelopeItemTypeEvent)
+				envelope.Header.EventID = fmt.Sprintf("event-%d", i)
+				envelope.Items[0].Payload = []byte(fmt.Sprintf(`{"message": %q}`, strings.Repeat("x", 100*i)))
+				var buf bytes.Buffer
+				if _, err := envelope.WriteTo(&buf); err != nil {
+					t.Fatal(err)
+				}
+				id, _, _ := strings.Cut(buf.String(), "\n")
+				want[id] = buf.String()
+				envelopes[i] = envelope
+			}
+			var wg sync.WaitGroup
+			for _, envelope := range envelopes {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if err := transport.SendEnvelope(context.Background(), envelope); err != nil {
+						t.Error(err)
+					}
+				}()
+			}
+			wg.Wait()
+
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("bodies mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
 }
 
 func TestHTTPSyncTransport_Flush(t *testing.T) {

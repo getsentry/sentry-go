@@ -1748,8 +1748,7 @@ func TestTelemetryEnvelopeCarriesIntegrations(t *testing.T) {
 	)
 	requestReceived := make(chan struct{}, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
+		b := readRequestBody(t, r)
 		mu.Lock()
 		bodies = append(bodies, b)
 		mu.Unlock()

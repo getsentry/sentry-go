@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -122,7 +121,7 @@ func TestClientReports_Integration(t *testing.T) {
 			var receivedBodies [][]byte
 			var mu sync.Mutex
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				body, _ := io.ReadAll(r.Body)
+				body := readRequestBody(t, r)
 				mu.Lock()
 				receivedBodies = append(receivedBodies, body)
 				mu.Unlock()

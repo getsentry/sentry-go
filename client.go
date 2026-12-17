@@ -189,6 +189,8 @@ type ClientOptions struct {
 	// HTTPClient is the client the built-in transports send with. The default
 	// client reads its proxy from the environment.
 	HTTPClient *http.Client
+	// DisableCompression sends envelopes from the built-in transports without gzip.
+	DisableCompression bool
 	// MaxErrorDepth is the maximum number of errors reported in a chain of errors.
 	// This protects the SDK from an arbitrarily long chain of wrapped errors.
 	//
