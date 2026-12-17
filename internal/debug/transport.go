@@ -2,6 +2,7 @@ package debug
 
 import (
 	"bytes"
+	"compress/gzip"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,7 +24,7 @@ type Transport struct {
 func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	var buf bytes.Buffer
 	if t.Dump {
-		b, err := httputil.DumpRequestOut(req, true)
+		b, err := dumpRequest(req)
 		if err != nil {
 			panic(err)
 		}
@@ -69,6 +70,30 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		panic(err)
 	}
 	return resp, nil
+}
+
+// dumpRequest dumps req with its body decompressed, so gzipped envelopes stay readable.
+func dumpRequest(req *http.Request) ([]byte, error) {
+	if req.Header.Get("Content-Encoding") != "gzip" || req.GetBody == nil {
+		return httputil.DumpRequestOut(req, true)
+	}
+	b, err := httputil.DumpRequestOut(req, false)
+	if err != nil {
+		return nil, err
+	}
+	body, err := req.GetBody()
+	if err != nil {
+		return nil, err
+	}
+	zr, err := gzip.NewReader(body)
+	if err != nil {
+		return nil, err
+	}
+	plain, err := io.ReadAll(zr)
+	if err != nil {
+		return nil, err
+	}
+	return append(b, plain...), nil
 }
 
 func ensureTrailingNewline(b []byte) []byte {

@@ -611,12 +611,6 @@ func TestHTTPSyncTransport_SendEnvelope(t *testing.T) {
 }
 
 func TestHTTPSyncTransport_Compression(t *testing.T) {
-	envelope := testEnvelope(protocol.EnvelopeItemTypeEvent)
-	var want bytes.Buffer
-	if _, err := envelope.WriteTo(&want); err != nil {
-		t.Fatal(err)
-	}
-
 	tests := []struct {
 		name         string
 		disable      bool
@@ -627,11 +621,17 @@ func TestHTTPSyncTransport_Compression(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var encoding string
-			var body []byte
+			var mu sync.Mutex
+			got := make(map[string]string)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				encoding = r.Header.Get("Content-Encoding")
-				body = readRequestBody(t, r)
+				if encoding := r.Header.Get("Content-Encoding"); encoding != tt.wantEncoding {
+					t.Errorf("Content-Encoding = %q, want %q", encoding, tt.wantEncoding)
+				}
+				body := string(readRequestBody(t, r))
+				id, _, _ := strings.Cut(body, "\n")
+				mu.Lock()
+				got[id] = body
+				mu.Unlock()
 				w.WriteHeader(http.StatusOK)
 			}))
 			defer server.Close()
@@ -643,14 +643,36 @@ func TestHTTPSyncTransport_Compression(t *testing.T) {
 			})
 			defer transport.Close()
 
-			if err := transport.SendEnvelope(context.Background(), envelope); err != nil {
-				t.Fatal(err)
+			// Send concurrently so pooled gzip writers are shared across goroutines.
+			const n = 20
+			want := make(map[string]string, n)
+			envelopes := make([]*protocol.Envelope, n)
+			for i := range envelopes {
+				envelope := testEnvelope(protocol.EnvelopeItemTypeEvent)
+				envelope.Header.EventID = fmt.Sprintf("event-%d", i)
+				envelope.Items[0].Payload = []byte(fmt.Sprintf(`{"message": %q}`, strings.Repeat("x", 100*i)))
+				var buf bytes.Buffer
+				if _, err := envelope.WriteTo(&buf); err != nil {
+					t.Fatal(err)
+				}
+				id, _, _ := strings.Cut(buf.String(), "\n")
+				want[id] = buf.String()
+				envelopes[i] = envelope
 			}
-			if encoding != tt.wantEncoding {
-				t.Errorf("Content-Encoding = %q, want %q", encoding, tt.wantEncoding)
+			var wg sync.WaitGroup
+			for _, envelope := range envelopes {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if err := transport.SendEnvelope(context.Background(), envelope); err != nil {
+						t.Error(err)
+					}
+				}()
 			}
-			if diff := cmp.Diff(want.String(), string(body)); diff != "" {
-				t.Errorf("body mismatch (-want +got):\n%s", diff)
+			wg.Wait()
+
+			if diff := cmp.Diff(want, got); diff != "" {
+				t.Errorf("bodies mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

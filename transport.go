@@ -160,10 +160,10 @@ func validEnvelope(envelope *protocol.Envelope) bool {
 
 // httpSender holds the delivery state shared by HTTPSyncTransport and HTTPTransport.
 type httpSender struct {
-	dsn      *protocol.Dsn
-	client   *http.Client
-	recorder *report.Aggregator
-	compress bool
+	dsn                *protocol.Dsn
+	client             *http.Client
+	recorder           *report.Aggregator
+	disableCompression bool
 
 	mu     sync.RWMutex
 	limits ratelimit.Map
@@ -171,10 +171,10 @@ type httpSender struct {
 
 func newHTTPSender(dsn *protocol.Dsn, options ClientOptions, timeout time.Duration) *httpSender {
 	sender := &httpSender{
-		limits:   make(ratelimit.Map),
-		dsn:      dsn,
-		recorder: options.recorder,
-		compress: !options.DisableCompression,
+		limits:             make(ratelimit.Map),
+		dsn:                dsn,
+		recorder:           options.recorder,
+		disableCompression: options.DisableCompression,
 	}
 
 	if options.HTTPClient != nil {
@@ -484,7 +484,7 @@ func (s *httpSender) send(ctx context.Context, envelope *protocol.Envelope, disc
 		discard.Record(s.recorder, report.ReasonRateLimitBackoff)
 		return
 	}
-	request, err := getSentryRequestFromEnvelope(ctx, s.dsn, envelope, s.compress)
+	request, err := getSentryRequestFromEnvelope(ctx, s.dsn, envelope, !s.disableCompression)
 	if err != nil {
 		debuglog.Printf("Failed to create request from envelope: %v", err)
 		discard.Record(s.recorder, report.ReasonInternalError)
