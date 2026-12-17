@@ -2,6 +2,7 @@ package sentry
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -50,7 +51,20 @@ type Transport interface {
 	Close()
 }
 
-func getSentryRequestFromEnvelope(ctx context.Context, dsn *protocol.Dsn, envelope *protocol.Envelope) (r *http.Request, err error) {
+// gzipWriters reuses gzip writers, which allocate large compression tables.
+var gzipWriters = sync.Pool{New: func() any { return gzip.NewWriter(nil) }}
+
+func writeGzip(buf *bytes.Buffer, envelope *protocol.Envelope) error {
+	zw := gzipWriters.Get().(*gzip.Writer)
+	defer gzipWriters.Put(zw)
+	zw.Reset(buf)
+	if _, err := envelope.WriteTo(zw); err != nil {
+		return err
+	}
+	return zw.Close()
+}
+
+func getSentryRequestFromEnvelope(ctx context.Context, dsn *protocol.Dsn, envelope *protocol.Envelope, compress bool) (r *http.Request, err error) {
 	defer func() {
 		if r != nil {
 			var sdkName, sdkVersion string
@@ -61,6 +75,9 @@ func getSentryRequestFromEnvelope(ctx context.Context, dsn *protocol.Dsn, envelo
 
 			r.Header.Set("User-Agent", fmt.Sprintf("%s/%s", sdkName, sdkVersion))
 			r.Header.Set("Content-Type", "application/x-sentry-envelope")
+			if compress {
+				r.Header.Set("Content-Encoding", "gzip")
+			}
 
 			auth := fmt.Sprintf("Sentry sentry_version=%d, "+
 				"sentry_client=%s/%s, sentry_key=%s", apiVersion, sdkName, sdkVersion, dsn.GetPublicKey())
@@ -74,7 +91,11 @@ func getSentryRequestFromEnvelope(ctx context.Context, dsn *protocol.Dsn, envelo
 	}()
 
 	var buf bytes.Buffer
-	_, err = envelope.WriteTo(&buf)
+	if compress {
+		err = writeGzip(&buf, envelope)
+	} else {
+		_, err = envelope.WriteTo(&buf)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -142,6 +163,7 @@ type httpSender struct {
 	dsn      *protocol.Dsn
 	client   *http.Client
 	recorder *report.Aggregator
+	compress bool
 
 	mu     sync.RWMutex
 	limits ratelimit.Map
@@ -152,6 +174,7 @@ func newHTTPSender(dsn *protocol.Dsn, options ClientOptions, timeout time.Durati
 		limits:   make(ratelimit.Map),
 		dsn:      dsn,
 		recorder: options.recorder,
+		compress: !options.DisableCompression,
 	}
 
 	if options.HTTPClient != nil {
@@ -461,7 +484,7 @@ func (s *httpSender) send(ctx context.Context, envelope *protocol.Envelope, disc
 		discard.Record(s.recorder, report.ReasonRateLimitBackoff)
 		return
 	}
-	request, err := getSentryRequestFromEnvelope(ctx, s.dsn, envelope)
+	request, err := getSentryRequestFromEnvelope(ctx, s.dsn, envelope, s.compress)
 	if err != nil {
 		debuglog.Printf("Failed to create request from envelope: %v", err)
 		discard.Record(s.recorder, report.ReasonInternalError)

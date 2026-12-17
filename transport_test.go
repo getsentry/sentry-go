@@ -1,6 +1,7 @@
 package sentry
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/getsentry/sentry-go/internal/testutils"
 	"github.com/getsentry/sentry-go/protocol"
 	"github.com/getsentry/sentry-go/report"
+	"github.com/google/go-cmp/cmp"
 	"go.uber.org/goleak"
 )
 
@@ -606,6 +608,52 @@ func TestHTTPSyncTransport_SendEnvelope(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestHTTPSyncTransport_Compression(t *testing.T) {
+	envelope := testEnvelope(protocol.EnvelopeItemTypeEvent)
+	var want bytes.Buffer
+	if _, err := envelope.WriteTo(&want); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name         string
+		disable      bool
+		wantEncoding string
+	}{
+		{"gzip by default", false, "gzip"},
+		{"disabled", true, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var encoding string
+			var body []byte
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				encoding = r.Header.Get("Content-Encoding")
+				body = readRequestBody(t, r)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer server.Close()
+
+			transport := NewHTTPSyncTransport()
+			transport.Configure(ClientOptions{
+				Dsn:                "http://key@" + server.URL[7:] + "/123",
+				DisableCompression: tt.disable,
+			})
+			defer transport.Close()
+
+			if err := transport.SendEnvelope(context.Background(), envelope); err != nil {
+				t.Fatal(err)
+			}
+			if encoding != tt.wantEncoding {
+				t.Errorf("Content-Encoding = %q, want %q", encoding, tt.wantEncoding)
+			}
+			if diff := cmp.Diff(want.String(), string(body)); diff != "" {
+				t.Errorf("body mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
 }
 
 func TestHTTPSyncTransport_Flush(t *testing.T) {
