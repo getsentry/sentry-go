@@ -46,3 +46,19 @@ jobs:
         go: ["1.27", "1.26"]
         os: [ubuntu, windows, macos]
       fail-fast: false
+  spotlight:
+    name: Spotlight
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          cache-dependency-path: "**/go.sum"
+      - name: Build the test app
+        run: go build -o "$RUNNER_TEMP/spotlighttest" ./internal/spotlighttest
+      # Checks the SDK against https://develop.sentry.dev/sdk/foundations/client/integrations/spotlight/
+      - uses: getsentry/github-workflows/spotlight@802543b8f18bf78629f9cb430064bcd2bf47a74c # https://github.com/getsentry/github-workflows/pull/194
+        with:
+          command: ${{ runner.temp }}/spotlighttest
