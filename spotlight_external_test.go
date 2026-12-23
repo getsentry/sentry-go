@@ -134,7 +134,7 @@ func TestSpotlight(t *testing.T) {
 			name:          "without a traces sample rate",
 			options:       sentry.ClientOptions{},
 			wantSentry:    1,
-			wantSpotlight: []string{"event"},
+			wantSpotlight: both,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -174,6 +174,30 @@ func discardedEvents(t *testing.T, f *sentrytest.Fixture) (events []report.Disca
 		}
 	}
 	return events
+}
+
+func TestSpotlight_NoSamplingDecisionWithoutTracesSampleRate(t *testing.T) {
+	server := newSpotlightServer(t, http.StatusOK)
+	f := sentrytest.NewFixture(t, sentrytest.WithClientOptions(sentry.ClientOptions{Spotlight: server.URL}))
+
+	_, span := sentry.StartSpan(f.Context, "transaction")
+	if want, got := span.TraceID.String()+"-"+span.SpanID.String(), span.ToSentryTrace(); got != want {
+		t.Errorf("sentry-trace = %q, want %q", got, want)
+	}
+	if baggage := span.ToBaggage(); strings.Contains(baggage, "sentry-sampled") || strings.Contains(baggage, "sentry-sample_rate") {
+		t.Errorf("baggage has a sampling decision: %q", baggage)
+	}
+
+	_, continued := sentry.StartSpan(f.Context, "continued", sentry.ContinueFromHeaders("bc6d53f15eb88f4320054569b8c553d4-b72fa28504b07285-1", ""))
+	continued.Finish()
+	f.Flush()
+
+	if diff := cmp.Diff([]string{"transaction"}, server.itemTypes()); diff != "" {
+		t.Errorf("Spotlight items mismatch (-want +got):\n%s", diff)
+	}
+	if got := len(f.Transport.Transactions()); got != 0 {
+		t.Errorf("Sentry got %d transactions, want none", got)
+	}
 }
 
 func TestSpotlight_WithoutDsn(t *testing.T) {
