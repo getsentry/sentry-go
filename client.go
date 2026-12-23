@@ -191,6 +191,10 @@ type ClientOptions struct {
 	HTTPClient *http.Client
 	// DisableCompression sends envelopes from the built-in transports without gzip.
 	DisableCompression bool
+	// Spotlight also sends everything to a local server during development, such
+	// as "sentry local": "true" for the default URL, a URL, or "false". Defaults to
+	// the SENTRY_SPOTLIGHT environment variable, else it is off.
+	Spotlight string
 	// MaxErrorDepth is the maximum number of errors reported in a chain of errors.
 	// This protects the SDK from an arbitrarily long chain of wrapped errors.
 	//
@@ -253,6 +257,7 @@ type Client struct {
 	syncDelivery          bool
 	telemetryProcessor    *telemetry.Processor
 	reports               *report.Aggregator
+	spotlight             *spotlight // nil when Spotlight is off
 }
 
 // NewClient creates and returns an instance of Client configured using
@@ -411,6 +416,10 @@ func (client *Client) setupTransport() {
 		}
 	}
 	transport.Configure(opts)
+	if serverURL := resolveSpotlightURL(opts.Spotlight); serverURL != "" {
+		client.spotlight = newSpotlight(serverURL, opts)
+		transport = spotlightTransport{transport, client.spotlight}
+	}
 	client.transport = transport
 }
 
@@ -692,7 +701,9 @@ func (client *Client) Flush(ctx context.Context) bool {
 	if !client.IsEnabled() {
 		return false
 	}
-	return client.telemetryProcessor.Flush(ctx)
+	flushed := client.telemetryProcessor.Flush(ctx)
+	client.spotlight.flush(ctx) // Not part of the result, which is about delivery to Sentry.
+	return flushed
 }
 
 // Close clean up underlying Transport resources.
@@ -705,6 +716,7 @@ func (client *Client) Close() {
 	}
 	client.telemetryProcessor.Close(5 * time.Second)
 	client.transport.Close()
+	client.spotlight.close()
 }
 
 func (client *Client) eventFromMessage(message string) *Event {
@@ -748,14 +760,19 @@ func (client *Client) GetSDKIdentifier() string {
 }
 
 func (client *Client) capture(ctx context.Context, event *Event, opts captureOptions) EventID {
+	reports, unsampled := client.reports, false
 	if rate := client.options.SampleRate; rate != nil && !sample(*rate) {
 		debuglog.Println("Event dropped due to SampleRate hit.")
 		event.discardCounts().Record(client.reports, report.ReasonSampleRate)
-		return ""
+		if client.spotlight == nil {
+			return ""
+		}
+		unsampled = true
+		reports = nil // The event is already counted.
 	}
 
 	scope := ScopeFromContext(ctx)
-	if event = client.prepareEvent(ctx, event, scope, opts); event == nil {
+	if event = client.prepareEvent(ctx, event, scope, opts, reports); event == nil {
 		return ""
 	}
 
@@ -763,7 +780,7 @@ func (client *Client) capture(ctx context.Context, event *Event, opts captureOpt
 		counts := event.discardCounts()
 		if event = client.options.BeforeSend(event, opts.hint); event == nil {
 			debuglog.Println("Event dropped due to BeforeSend callback.")
-			counts.Record(client.reports, report.ReasonBeforeSend)
+			counts.Record(reports, report.ReasonBeforeSend)
 			return ""
 		}
 	}
@@ -776,6 +793,10 @@ func (client *Client) capture(ctx context.Context, event *Event, opts captureOpt
 	item := eventItem{Event: &owned}
 	if len(owned.Modules) == 0 && client.modules != nil {
 		item.modules = client.modules()
+	}
+	if unsampled {
+		client.spotlight.enqueue(spotlightJob{item: item})
+		return ""
 	}
 	if !client.telemetryProcessor.Add(ctx, item) {
 		debuglog.Println("Event dropped: telemetry buffer full or unavailable")
@@ -790,6 +811,23 @@ func (client *Client) capture(ctx context.Context, event *Event, opts captureOpt
 
 // captureTransaction sends tx with dsc as the trace header of its envelope.
 func (client *Client) captureTransaction(ctx context.Context, tx *Transaction, dsc map[string]string) {
+	if tx = client.prepareTransaction(ctx, tx, client.reports); tx == nil {
+		return
+	}
+	if !client.telemetryProcessor.Add(ctx, newTransactionItem(tx, dsc, client.options.BeforeSendTransaction != nil)) {
+		debuglog.Println("Transaction dropped: telemetry buffer full or unavailable")
+	}
+}
+
+// captureUnsampledTransaction sends tx to Spotlight only.
+func (client *Client) captureUnsampledTransaction(ctx context.Context, tx *Transaction, dsc map[string]string) {
+	if tx = client.prepareTransaction(ctx, tx, nil); tx != nil {
+		client.spotlight.enqueue(spotlightJob{item: newTransactionItem(tx, dsc, client.options.BeforeSendTransaction != nil)})
+	}
+}
+
+// prepareTransaction returns nil if a processor or hook drops tx, and records that in reports.
+func (client *Client) prepareTransaction(ctx context.Context, tx *Transaction, reports *report.Aggregator) *Transaction {
 	request := applyScopesToTransaction(tx, client, ScopeFromContext(ctx))
 
 	tx.EventID = EventID(uuid())
@@ -803,8 +841,8 @@ func (client *Client) captureTransaction(ctx context.Context, tx *Transaction, d
 	for _, processor := range client.transactionProcessors {
 		counts := tx.discardCounts()
 		if tx = processor(tx); tx == nil {
-			counts.Record(client.reports, report.ReasonEventProcessor)
-			return
+			counts.Record(reports, report.ReasonEventProcessor)
+			return nil
 		}
 	}
 
@@ -813,21 +851,18 @@ func (client *Client) captureTransaction(ctx context.Context, tx *Transaction, d
 		tx = client.options.BeforeSendTransaction(tx, &EventHint{Context: ctx, Request: request})
 		if tx == nil {
 			debuglog.Println("Transaction dropped due to BeforeSendTransaction callback.")
-			counts.Record(client.reports, report.ReasonBeforeSend)
-			return
+			counts.Record(reports, report.ReasonBeforeSend)
+			return nil
 		}
 		// Track spans removed by the callback
 		if droppedSpans := spansBefore - len(tx.Spans); droppedSpans > 0 {
-			client.reports.Record(report.ReasonBeforeSend, ratelimit.CategorySpan, uint64(droppedSpans))
+			reports.Record(report.ReasonBeforeSend, ratelimit.CategorySpan, uint64(droppedSpans))
 		}
 	}
-
-	if !client.telemetryProcessor.Add(ctx, newTransactionItem(tx, dsc, client.options.BeforeSendTransaction != nil)) {
-		debuglog.Println("Transaction dropped: telemetry buffer full or unavailable")
-	}
+	return tx
 }
 
-func (client *Client) prepareEvent(ctx context.Context, event *Event, scope *Scope, opts captureOptions) *Event {
+func (client *Client) prepareEvent(ctx context.Context, event *Event, scope *Scope, opts captureOptions, reports *report.Aggregator) *Event {
 	globalScopeProcessors, scopeProcessors := applyScopesToEvent(ctx, event, client, scope, opts.hint, client.options.MaxBreadcrumbs)
 	if event.Level == "" {
 		event.Level = opts.defaultLevel
@@ -879,23 +914,23 @@ func (client *Client) prepareEvent(ctx context.Context, event *Event, scope *Sco
 		}},
 	}
 
-	if event = client.runEventProcessors(event, opts.hint, globalScopeProcessors); event == nil {
+	if event = client.runEventProcessors(event, opts.hint, globalScopeProcessors, reports); event == nil {
 		return nil
 	}
-	if event = client.runEventProcessors(event, opts.hint, scopeProcessors); event == nil {
+	if event = client.runEventProcessors(event, opts.hint, scopeProcessors, reports); event == nil {
 		return nil
 	}
-	return client.runEventProcessors(event, opts.hint, client.eventProcessors)
+	return client.runEventProcessors(event, opts.hint, client.eventProcessors, reports)
 }
 
-func (client *Client) runEventProcessors(event *Event, hint *EventHint, processors []EventProcessor) *Event {
+func (client *Client) runEventProcessors(event *Event, hint *EventHint, processors []EventProcessor, reports *report.Aggregator) *Event {
 	for _, processor := range processors {
 		id := event.EventID
 		counts := event.discardCounts()
 		event = processor(event, hint)
 		if event == nil {
 			debuglog.Printf("Event dropped by an EventProcessor: %s\n", id)
-			counts.Record(client.reports, report.ReasonEventProcessor)
+			counts.Record(reports, report.ReasonEventProcessor)
 			return nil
 		}
 	}

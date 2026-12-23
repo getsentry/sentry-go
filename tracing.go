@@ -434,6 +434,9 @@ func (s *Span) doFinish() {
 	if !s.Sampled.Bool() {
 		children := s.recorder.children()
 		transactionDiscardCounts(uint64(len(children))).Record(client.reports, report.ReasonSampleRate)
+		if client.spotlight != nil && !s.shouldIgnoreStatusCode(client) {
+			client.captureUnsampledTransaction(s.ctx, s.toTransaction(), s.dynamicSamplingContextForPropagation().Entries)
+		}
 		return
 	}
 	if s.shouldIgnoreStatusCode(client) {
