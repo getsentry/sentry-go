@@ -19,6 +19,7 @@ var reasons = [...]DiscardReason{
 	ReasonNetworkError,
 	ReasonSendError,
 	ReasonInternalError,
+	ReasonInvalid,
 }
 
 // Aggregator collects discarded event outcomes for client reports. It is safe for concurrent use, and a nil

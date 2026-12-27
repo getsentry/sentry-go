@@ -35,4 +35,7 @@ const (
 
 	// ReasonInternalError indicates an internal SDK error.
 	ReasonInternalError DiscardReason = "internal_sdk_error"
+
+	// ReasonInvalid indicates the item failed validation.
+	ReasonInvalid DiscardReason = "invalid"
 )

@@ -19,7 +19,9 @@ package attribute
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
+	"slices"
 	"strconv"
 )
 
@@ -278,7 +280,31 @@ func (v Value) MarshalJSON() ([]byte, error) {
 	}
 	jsonVal.Type = mapTypesToStr[v.Type()]
 	jsonVal.Value = v.AsInterface()
+	// JSON cannot represent NaN and infinity, so they are sent as strings.
+	switch value := jsonVal.Value.(type) {
+	case float64:
+		if !isFinite(value) {
+			jsonVal.Type, jsonVal.Value = mapTypesToStr[STRING], formatFloat(value)
+		}
+	case []float64:
+		// Array elements must share a type, so one such element turns all of them into strings.
+		if slices.ContainsFunc(value, func(f float64) bool { return !isFinite(f) }) {
+			formatted := make([]string, len(value))
+			for i, f := range value {
+				formatted[i] = formatFloat(f)
+			}
+			jsonVal.Value = formatted
+		}
+	}
 	return json.Marshal(jsonVal)
+}
+
+func isFinite(f float64) bool {
+	return !math.IsNaN(f) && !math.IsInf(f, 0)
+}
+
+func formatFloat(f float64) string {
+	return strconv.FormatFloat(f, 'g', -1, 64)
 }
 
 func (t Type) String() string {
