@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -642,6 +643,12 @@ func (client *Client) captureMetric(ctx context.Context, metric *Metric) bool {
 			counts.Record(client.reports, report.ReasonBeforeSend)
 			return false
 		}
+	}
+
+	if value, ok := metric.Value.Float64(); ok && (math.IsNaN(value) || math.IsInf(value, 0)) {
+		debuglog.Printf("Metric %q dropped: its value %v cannot be encoded as JSON", metric.Name, value)
+		metric.discardCounts().Record(client.reports, report.ReasonInvalid)
+		return false
 	}
 
 	if !client.IsEnabled() || !client.telemetryProcessor.Add(ctx, metricItem{metric}) {

@@ -19,6 +19,7 @@ import (
 	"github.com/getsentry/sentry-go/attribute"
 	"github.com/getsentry/sentry-go/internal/sentrytest"
 	"github.com/getsentry/sentry-go/protocol"
+	"github.com/getsentry/sentry-go/report"
 )
 
 func TestEnvelopes(t *testing.T) {
@@ -176,6 +177,97 @@ func TestCaptureWithUnencodableValue(t *testing.T) {
 				payload := string(envelopes[0].Items[0].Payload)
 				if !strings.Contains(payload, `"good":{"Value":"kept"}`) || strings.Contains(payload, `"bad"`) {
 					t.Errorf("payload = %s", payload)
+				}
+			})
+		})
+	}
+}
+
+func TestLogAndMetricWithNonFiniteAttribute(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		attr attribute.Builder
+		want attribute.Value
+	}{
+		{"finite", attribute.Float64("key", 0.5), attribute.Float64Value(0.5)},
+		{"not a number", attribute.Float64("key", math.NaN()), attribute.StringValue("NaN")},
+		{"positive infinity", attribute.Float64("key", math.Inf(1)), attribute.StringValue("+Inf")},
+		{"negative infinity", attribute.Float64("key", math.Inf(-1)), attribute.StringValue("-Inf")},
+		{"finite slice", attribute.Float64Slice("key", []float64{0.5, 1.5}), attribute.Float64SliceValue([]float64{0.5, 1.5})},
+		{"slice with not a number", attribute.Float64Slice("key", []float64{0.5, math.NaN()}), attribute.StringSliceValue([]string{"0.5", "NaN"})},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			sentrytest.Run(t, func(t *testing.T, f *sentrytest.Fixture) {
+				logger := sentry.NewLogger(f.Context)
+				logger.SetAttributes(tt.attr)
+				logger.Info().Emit("log")
+				sentry.NewMeter(f.Context).Gauge("metric", 1, sentry.WithAttributes(tt.attr))
+				f.Flush()
+
+				var got []any
+				for _, batch := range f.Transport.LogBatches() {
+					for _, log := range batch.Logs {
+						got = append(got, log.Attributes["key"].AsInterface())
+					}
+				}
+				for _, batch := range f.Transport.MetricBatches() {
+					for _, metric := range batch.Metrics {
+						got = append(got, metric.Attributes["key"].AsInterface())
+					}
+				}
+				want := []any{tt.want.AsInterface(), tt.want.AsInterface()}
+				if diff := cmp.Diff(want, got); diff != "" {
+					t.Errorf("log and metric attribute mismatch (-want +got):\n%s", diff)
+				}
+			})
+		})
+	}
+}
+
+func TestMetricWithNonFiniteValue(t *testing.T) {
+	t.Parallel()
+	for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		t.Run(fmt.Sprint(value), func(t *testing.T) {
+			t.Parallel()
+			sentrytest.Run(t, func(t *testing.T, f *sentrytest.Fixture) {
+				meter := sentry.NewMeter(f.Context)
+				meter.Gauge("bad", value)
+				meter.Distribution("bad", value)
+				meter.Gauge("good", 1)
+				f.Flush()
+
+				var names []string
+				for _, batch := range f.Transport.MetricBatches() {
+					for _, metric := range batch.Metrics {
+						names = append(names, metric.Name)
+					}
+				}
+				if diff := cmp.Diff([]string{"good"}, names); diff != "" {
+					t.Errorf("metrics mismatch (-want +got):\n%s", diff)
+				}
+
+				var discarded uint64
+				for _, envelope := range f.Envelopes() {
+					for _, item := range envelope.Items {
+						if item.Header.Type != protocol.EnvelopeItemTypeClientReport {
+							continue
+						}
+						var clientReport report.ClientReport
+						if err := json.Unmarshal(item.Payload, &clientReport); err != nil {
+							t.Fatal(err)
+						}
+						for _, event := range clientReport.DiscardedEvents {
+							if event.Reason == report.ReasonInvalid && event.Category == protocol.DataCategoryTraceMetric {
+								discarded += event.Quantity
+							}
+						}
+					}
+				}
+				if discarded != 2 {
+					t.Errorf("reported %d invalid metrics, want 2", discarded)
 				}
 			})
 		})
