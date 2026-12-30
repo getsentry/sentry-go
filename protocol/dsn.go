@@ -145,20 +145,28 @@ func NewDsn(rawURL string) (*Dsn, error) {
 
 // String formats Dsn struct into a valid string url.
 func (dsn Dsn) String() string {
-	var url string
-	url += fmt.Sprintf("%s://%s", dsn.scheme, dsn.publicKey)
+	var user *url.Userinfo
 	if dsn.secretKey != "" {
-		url += fmt.Sprintf(":%s", dsn.secretKey)
+		user = url.UserPassword(dsn.publicKey, dsn.secretKey)
+	} else {
+		user = url.User(dsn.publicKey)
 	}
-	url += fmt.Sprintf("@%s", dsn.host)
+	host := dsn.host
+	port := ""
 	if dsn.port != dsn.scheme.defaultPort() {
-		url += fmt.Sprintf(":%d", dsn.port)
+		port = strconv.Itoa(dsn.port)
 	}
-	if dsn.path != "" {
-		url += dsn.path
+	// JoinHostPort correctly adds brackets for IPv6 hosts. However with an
+	// empty port it leaves a trailing ":", which we trim to omit the default port.
+	host = net.JoinHostPort(host, port)
+	host = strings.TrimSuffix(host, ":")
+	u := &url.URL{
+		Scheme: string(dsn.scheme),
+		User:   user,
+		Host:   host,
+		Path:   dsn.path + "/" + dsn.projectID,
 	}
-	url += fmt.Sprintf("/%s", dsn.projectID)
-	return url
+	return u.String()
 }
 
 // Get the scheme of the DSN.
