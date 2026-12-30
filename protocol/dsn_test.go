@@ -364,3 +364,28 @@ func TestGetProjectID(t *testing.T) {
 		}
 	}
 }
+
+func TestDsnStringRoundTrip(t *testing.T) {
+	for _, in := range []string{
+		"https://public@[2001:db8::1]:8888/42",
+		"https://public@[::1]/42",
+		"http://public@[fe80::1%25eth0]:9000/42",
+		"https://pub%40lic:sec%3Aret@domain/42",
+	} {
+		dsn, err := NewDsn(in)
+		if err != nil {
+			t.Fatalf("NewDsn(%q) error: %v", in, err)
+		}
+		if got := dsn.String(); got != in {
+			t.Errorf("String() = %q, want %q", got, in)
+		}
+		serialized, err := json.Marshal(dsn)
+		if err != nil {
+			t.Fatalf("MarshalJSON error: %v", err)
+		}
+		var deserialized Dsn
+		if err := json.Unmarshal(serialized, &deserialized); err != nil {
+			t.Errorf("UnmarshalJSON(%s) error: %v", serialized, err)
+		}
+	}
+}
