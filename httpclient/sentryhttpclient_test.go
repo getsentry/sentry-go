@@ -1144,3 +1144,91 @@ func TestTracePropagationTargets(t *testing.T) {
 		}
 	}
 }
+
+func TestRequestBodyRecordedOnlyWhenSentInFull(t *testing.T) {
+	t.Parallel()
+	const head, tail = "safe=keep&", "other=value"
+	tests := []struct {
+		name         string
+		respondEarly bool
+		want         map[string]any
+	}{
+		{
+			name: "server reads the whole body",
+			want: map[string]any{"http.request.body.data": head + tail},
+		},
+		{
+			// The transport returns the response while it is still sending the body.
+			name:         "server responds before reading the whole body",
+			respondEarly: true,
+			want:         map[string]any{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tt.respondEarly {
+					if err := http.NewResponseController(w).EnableFullDuplex(); err != nil {
+						t.Error(err)
+					}
+					if _, err := io.ReadFull(r.Body, make([]byte, len(head))); err != nil {
+						t.Error(err)
+					}
+					w.WriteHeader(http.StatusOK)
+					w.(http.Flusher).Flush()
+				}
+				_, _ = io.Copy(io.Discard, r.Body)
+			}))
+			defer server.Close()
+
+			fixture := sentrytest.NewFixture(t, sentrytest.WithClientOptions(sentry.ClientOptions{
+				TracesSampleRate: new(1.0),
+				DataCollection:   &sentry.DataCollection{},
+			}))
+			ctx, transaction := sentry.StartSpan(fixture.NewContext(context.Background()), "test")
+
+			bodyReader, bodyWriter := io.Pipe()
+			sendTail := func() {
+				_, _ = io.WriteString(bodyWriter, tail)
+				_ = bodyWriter.Close()
+			}
+			go func() {
+				_, _ = io.WriteString(bodyWriter, head)
+				if !tt.respondEarly {
+					sendTail()
+				}
+			}()
+			request, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL, bodyReader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			client := &http.Client{Transport: sentryhttpclient.NewSentryRoundTripper(nil)}
+
+			response, err := client.Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.respondEarly {
+				sendTail()
+			}
+			_, _ = io.Copy(io.Discard, response.Body)
+			response.Body.Close()
+
+			transaction.Finish()
+			fixture.Flush()
+			transactions := fixture.Transactions()
+			if len(transactions) != 1 || len(transactions[0].Spans) != 1 {
+				t.Fatalf("got %d transactions, want 1 with one span", len(transactions))
+			}
+			got := map[string]any{}
+			if body, ok := transactions[0].Spans[0].Data["http.request.body.data"]; ok {
+				got["http.request.body.data"] = body
+			}
+			if diff := cmp.Diff(tt.want, got); diff != "" {
+				t.Errorf("request body span data mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
