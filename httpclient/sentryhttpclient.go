@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/getsentry/sentry-go"
 	"github.com/getsentry/sentry-go/internal/httputils"
@@ -115,19 +116,16 @@ func (s *SentryRoundTripper) RoundTrip(request *http.Request) (*http.Response, e
 		request = request.WithContext(ctx)
 	}
 
-	var requestBody *httputils.LimitedBuffer
+	var requestBody *bodyRecorder
 	hasRequestBody := request.Body != nil && request.Body != http.NoBody
 	if dc.CollectHTTPBody(sentry.BodyOutgoingRequest) && hasRequestBody && request.ContentLength <= httputils.MaxBodyBytes {
-		requestBody = httputils.NewLimitedBuffer(httputils.MaxBodyBytes)
-		request.Body = &httputils.ReadCloser{
-			Reader: io.TeeReader(request.Body, requestBody),
-			Closer: request.Body,
-		}
+		requestBody = &bodyRecorder{body: request.Body, buf: httputils.NewLimitedBuffer(httputils.MaxBodyBytes)}
+		request.Body = requestBody
 	}
 
 	response, err := s.originalRoundTripper.RoundTrip(request)
-	if requestBody != nil && !requestBody.Overflow() && requestBody.Len() > 0 {
-		span.SetData("http.request.body.data", dc.FilterHTTPBody(requestBody.Bytes(), request.Header.Get("Content-Type")))
+	if body := requestBody.bytes(); len(body) > 0 {
+		span.SetData("http.request.body.data", dc.FilterHTTPBody(body, request.Header.Get("Content-Type")))
 	}
 	if err != nil {
 		span.Status = sentry.SpanStatusInternalError
@@ -146,6 +144,45 @@ func (s *SentryRoundTripper) RoundTrip(request *http.Request) (*http.Response, e
 	}
 
 	return response, err
+}
+
+// bodyRecorder records a request body as the transport reads it. The transport
+// may still be reading when RoundTrip returns, so the buffer is guarded by mu
+// and stops changing once the body has been read in full.
+type bodyRecorder struct {
+	body io.ReadCloser
+
+	mu   sync.Mutex
+	buf  *httputils.LimitedBuffer
+	done bool
+}
+
+func (r *bodyRecorder) Read(p []byte) (int, error) {
+	n, err := r.body.Read(p)
+	r.mu.Lock()
+	if !r.done {
+		_, _ = r.buf.Write(p[:n])
+		r.done = err == io.EOF
+	}
+	r.mu.Unlock()
+	return n, err
+}
+
+func (r *bodyRecorder) Close() error {
+	return r.body.Close()
+}
+
+// bytes returns the body if it was read in full, and nil otherwise.
+func (r *bodyRecorder) bytes() []byte {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.done || r.buf.Overflow() {
+		return nil
+	}
+	return r.buf.Bytes()
 }
 
 func (s *SentryRoundTripper) shouldPropagate(requestURL string, clientTargets []string) bool {
