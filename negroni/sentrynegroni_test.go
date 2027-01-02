@@ -434,3 +434,39 @@ func TestAbortHandler(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/", nil)
 	router.ServeHTTP(httptest.NewRecorder(), request.WithContext(fixture.NewContext(request.Context())))
 }
+
+func TestHijackedConnectionHasNoStatus(t *testing.T) {
+	fixture := sentrytest.NewFixture(t, sentrytest.WithClientOptions(sentry.ClientOptions{TracesSampleRate: new(1.0)}))
+	router := negroni.New(sentrynegroni.New(sentrynegroni.Options{}))
+	router.UseHandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		if _, err := io.WriteString(conn, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n"); err != nil {
+			t.Error(err)
+		}
+	})
+	done := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		router.ServeHTTP(w, r.WithContext(fixture.NewContext(r.Context())))
+	}))
+	defer server.Close()
+
+	response, err := server.Client().Get(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	<-done
+	fixture.Flush()
+
+	trace := fixture.Transactions()[0].Trace
+	got := []any{response.StatusCode, trace.Status, trace.Data["http.response.status_code"]}
+	if diff := cmp.Diff([]any{http.StatusServiceUnavailable, sentry.SpanStatusUndefined, nil}, got); diff != "" {
+		t.Errorf("client status, transaction status and recorded code mismatch (-want +got):\n%s", diff)
+	}
+}

@@ -122,9 +122,11 @@ func (h *Handler) handle(handler http.Handler) http.HandlerFunc {
 					transaction.Finish()
 					return
 				}
-				status := rw.Status()
-				transaction.Status = sentry.HTTPtoSpanStatus(status)
-				transaction.SetData("http.response.status_code", status)
+				// There is no status if the handler took over the connection.
+				if status := rw.Status(); status != 0 {
+					transaction.Status = sentry.HTTPtoSpanStatus(status)
+					transaction.SetData("http.response.status_code", status)
+				}
 				transaction.Finish()
 			}()
 		}

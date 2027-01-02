@@ -593,3 +593,82 @@ func TestEmptyCopyKeepsStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestHijackedConnectionStatus(t *testing.T) {
+	t.Parallel()
+
+	takeOver := func(w http.ResponseWriter, response string) error {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		_, err = io.WriteString(conn, response)
+		return err
+	}
+
+	for _, tt := range []struct {
+		name       string
+		handler    func(http.ResponseWriter) error
+		wantClient int
+		wantStatus sentry.SpanStatus
+		wantData   any
+	}{
+		{
+			name: "upgrade written to the connection",
+			handler: func(w http.ResponseWriter) error {
+				return takeOver(w, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: test\r\n\r\n")
+			},
+			wantClient: http.StatusSwitchingProtocols,
+		},
+		{
+			name: "error written to the connection",
+			handler: func(w http.ResponseWriter) error {
+				return takeOver(w, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n")
+			},
+			wantClient: http.StatusServiceUnavailable,
+		},
+		{
+			name: "upgrade sent before the takeover",
+			handler: func(w http.ResponseWriter) error {
+				w.Header().Set("Connection", "Upgrade")
+				w.Header().Set("Upgrade", "test")
+				w.WriteHeader(http.StatusSwitchingProtocols)
+				return takeOver(w, "")
+			},
+			wantClient: http.StatusSwitchingProtocols,
+			wantStatus: sentry.SpanStatusOK,
+			wantData:   float64(http.StatusSwitchingProtocols),
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := sentrytest.NewFixture(t, sentrytest.WithClientOptions(sentry.ClientOptions{TracesSampleRate: new(1.0)}))
+			handler := sentryhttp.New(sentryhttp.Options{}).HandleFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if err := tt.handler(w); err != nil {
+					t.Error(err)
+				}
+			})
+			done := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer close(done)
+				handler.ServeHTTP(w, r.WithContext(fixture.NewContext(r.Context())))
+			}))
+			defer server.Close()
+
+			response, err := server.Client().Get(server.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			<-done
+			fixture.Flush()
+
+			trace := fixture.Transactions()[0].Trace
+			got := []any{response.StatusCode, trace.Status, trace.Data["http.response.status_code"]}
+			if diff := cmp.Diff([]any{tt.wantClient, tt.wantStatus, tt.wantData}, got); diff != "" {
+				t.Errorf("client status, transaction status and recorded code mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

@@ -67,7 +67,8 @@ func NewWrapResponseWriter(w http.ResponseWriter, protoMajor int) WrapResponseWr
 type WrapResponseWriter interface {
 	http.ResponseWriter
 	// Status returns the HTTP status of the request, or 200 if one has not
-	// yet been sent.
+	// yet been sent. It returns 0 if the handler took over the connection
+	// before it sent a status.
 	Status() int
 	// BytesWritten returns the total number of bytes sent to the client.
 	BytesWritten() int
@@ -129,6 +130,17 @@ func (b *basicWriter) Status() int {
 	return b.code
 }
 
+// hijack takes over the connection. The handler writes the response to it
+// directly, so the status is only known if it was sent before.
+func (b *basicWriter) hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := b.ResponseWriter.(http.Hijacker).Hijack()
+	if err == nil && !b.wroteHeader {
+		b.code = 0
+		b.wroteHeader = true
+	}
+	return conn, rw, err
+}
+
 func (b *basicWriter) BytesWritten() int {
 	return b.bytes
 }
@@ -166,7 +178,7 @@ func (f *flushHijackWriter) Flush() {
 }
 
 func (f *flushHijackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return f.ResponseWriter.(http.Hijacker).Hijack()
+	return f.hijack()
 }
 
 var _ http.Flusher = &flushHijackWriter{}
@@ -179,7 +191,7 @@ type hijackWriter struct {
 }
 
 func (f *hijackWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return f.ResponseWriter.(http.Hijacker).Hijack()
+	return f.hijack()
 }
 
 var _ http.Hijacker = &hijackWriter{}
@@ -198,7 +210,7 @@ func (f *httpFancyWriter) Flush() {
 }
 
 func (f *httpFancyWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return f.ResponseWriter.(http.Hijacker).Hijack()
+	return f.hijack()
 }
 
 func (f *http2FancyWriter) Push(target string, opts *http.PushOptions) error {
