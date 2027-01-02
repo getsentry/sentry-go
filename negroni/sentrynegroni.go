@@ -78,9 +78,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.Ha
 				transaction.Finish()
 				return
 			}
-			status := rw.Status()
-			transaction.Status = sentry.HTTPtoSpanStatus(status)
-			transaction.SetData("http.response.status_code", status)
+			// There is no status if the handler took over the connection.
+			if status := rw.Status(); status != 0 {
+				transaction.Status = sentry.HTTPtoSpanStatus(status)
+				transaction.SetData("http.response.status_code", status)
+			}
 			transaction.Finish()
 		}()
 	}

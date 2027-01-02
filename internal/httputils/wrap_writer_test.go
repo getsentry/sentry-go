@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -270,5 +271,62 @@ func TestHttp2FancyWriterPush(t *testing.T) {
 	err := f.Push("/some-path", nil)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
+	}
+}
+
+// hijackable is a writer whose connection can be taken over.
+type hijackable struct {
+	http.ResponseWriter
+	err error
+}
+
+func (h *hijackable) Hijack() (net.Conn, *bufio.ReadWriter, error) { return nil, nil, h.err }
+
+type hijackableFlusher struct{ *hijackable }
+
+func (h hijackableFlusher) Flush() {}
+
+type hijackableFancy struct{ hijackableFlusher }
+
+func (h hijackableFancy) ReadFrom(r io.Reader) (int64, error) {
+	return io.Copy(h.ResponseWriter, r)
+}
+
+func TestStatusAfterHijack(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		err    error
+		before int
+		after  int
+		want   int
+	}{
+		{name: "taken over", want: 0},
+		{name: "header after the takeover is not sent", after: http.StatusTeapot, want: 0},
+		{name: "header sent before", before: http.StatusSwitchingProtocols, want: http.StatusSwitchingProtocols},
+		{name: "failed takeover", err: http.ErrNotSupported, want: http.StatusOK},
+		{name: "error response after a failed takeover", err: http.ErrNotSupported, after: http.StatusInternalServerError, want: http.StatusInternalServerError},
+	} {
+		base := func() *hijackable { return &hijackable{httptest.NewRecorder(), tt.err} }
+		for _, w := range []http.ResponseWriter{
+			base(),
+			hijackableFlusher{base()},
+			hijackableFancy{hijackableFlusher{base()}},
+		} {
+			rw := NewWrapResponseWriter(w, 1)
+			t.Run(fmt.Sprintf("%s/%T", tt.name, rw), func(t *testing.T) {
+				if tt.before != 0 {
+					rw.WriteHeader(tt.before)
+				}
+				if _, _, err := rw.(http.Hijacker).Hijack(); !errors.Is(err, tt.err) {
+					t.Fatalf("Hijack error = %v, want %v", err, tt.err)
+				}
+				if tt.after != 0 {
+					rw.WriteHeader(tt.after)
+				}
+				if got := rw.Status(); got != tt.want {
+					t.Errorf("Status() = %d, want %d", got, tt.want)
+				}
+			})
+		}
 	}
 }
